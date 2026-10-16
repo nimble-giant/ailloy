@@ -14,6 +14,7 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/foundry/depgraph"
 	"github.com/nimble-giant/ailloy/pkg/mold"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // TestCastMold_CleansEmptyMultiDestDirs reproduces issue #195: when a
@@ -340,7 +341,7 @@ flux:
 	}
 
 	// Write project-scoped persisted file with target: opencode.
-	projectFlux := filepath.Join(".ailloy", "flux", slug+".yaml")
+	projectFlux := filepath.Join(projectStateDir(), "flux", slug+".yaml")
 	if err := os.MkdirAll(filepath.Dir(projectFlux), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +410,7 @@ flux:
 	// source string (no Reference parsing) and writes to .ailloy/flux/.
 	rawSource := "github.com/replicated-collab/foundry//molds/launch"
 	saveSlug := mold.FluxFileSlug(rawSource)
-	projectFlux := filepath.Join(".ailloy", "flux", saveSlug+".yaml")
+	projectFlux := filepath.Join(projectStateDir(), "flux", saveSlug+".yaml")
 	if err := os.MkdirAll(filepath.Dir(projectFlux), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -444,14 +445,14 @@ flux:
 }
 
 // writeInlineFluxMold writes a mold that declares a required `foo` inline in
-// mold.yaml, plus extra files, and installs an ore `fanout` in the project
-// with oreSchema as its flux.schema.yaml. It chdirs into the project.
+// mold.yaml, plus extra files, and installs an ore `fanout` in the project's
+// state dir with oreSchema as its flux.schema.yaml. It chdirs into the project.
 func writeInlineFluxMold(t *testing.T, oreSchema string, extra map[string]string) (*blanks.MoldReader, *mold.Mold) {
 	t.Helper()
 	project := t.TempDir()
 	t.Chdir(project)
 	t.Setenv("HOME", t.TempDir())
-	writeMoldTree(t, filepath.Join(project, ".ailloy", "ores", "fanout"), map[string]string{
+	writeMoldTree(t, filepath.Join(projectstate.DirFor(project), "ores", "fanout"), map[string]string{
 		"ore.yaml":         "apiVersion: v1\nkind: ore\nname: fanout\nversion: 1.0.0\n",
 		"flux.schema.yaml": oreSchema,
 		"flux.yaml":        "enabled: false\n",
