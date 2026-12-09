@@ -45,6 +45,12 @@ func BareCloneDir(cacheDir string, ref *Reference) string {
 	return filepath.Join(cacheDir, ref.CacheKey(), "git")
 }
 
+// RepoCacheDir returns the cache directory for one repo: the parent of its
+// bare clone and version snapshots, and the scope of its cache lock.
+func RepoCacheDir(cacheDir string, ref *Reference) string {
+	return filepath.Join(cacheDir, ref.CacheKey())
+}
+
 // VersionDir returns the path to a specific version snapshot.
 func VersionDir(cacheDir string, ref *Reference, version string) string {
 	return filepath.Join(cacheDir, ref.CacheKey(), version)
@@ -97,13 +103,14 @@ func ListCachedMolds(cacheDir string) ([]CacheEntry, error) {
 					Owner: owner.Name(),
 					Repo:  repo.Name(),
 				}
-				// Collect version directories (skip "git" bare clone dir)
+				// Collect version directories (skip the "git" bare clone dir
+				// and in-progress temp dirs)
 				versions, err := os.ReadDir(filepath.Join(cacheDir, host.Name(), owner.Name(), repo.Name()))
 				if err != nil {
 					continue
 				}
 				for _, v := range versions {
-					if v.IsDir() && v.Name() != "git" {
+					if v.IsDir() && v.Name() != "git" && !strings.HasPrefix(v.Name(), ".") {
 						entry.Versions = append(entry.Versions, v.Name())
 					}
 				}
