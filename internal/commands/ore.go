@@ -318,6 +318,11 @@ func runOreRemove(_ *cobra.Command, args []string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("removing %s: %w", dir, err)
 	}
+	if !oreRemoveGlobal {
+		if err := removeLegacyArtifact("ores", name); err != nil {
+			return err
+		}
+	}
 	// Drop entry from manifest
 	kept := manifest.Ores[:0]
 	for _, e := range manifest.Ores {

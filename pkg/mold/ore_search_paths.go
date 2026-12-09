@@ -1,9 +1,11 @@
 package mold
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"io/fs"
 	"os"
+	"path/filepath"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // BuildDefaultOreSearchPaths returns the canonical ore-search-path order used
@@ -16,6 +18,8 @@ import (
 //     "<project state dir>/ores" (~/.ailloy/projects/<project>/ores).
 //     Honored even when the caller is doing a global cast, because users
 //     may have project-installed ores they want to layer in.
+//     Legacy in-project ores under "./.ailloy/ores" follow as
+//     "project-legacy", for ores that were not moved to the state dir.
 //  3. global — ores installed into the user's home directory under
 //     ".ailloy/ores". Lowest priority; only contributes namespaces not
 //     already provided by mold-local or project. Skipped if the home dir
@@ -39,6 +43,18 @@ func BuildDefaultOreSearchPaths(moldFS fs.FS, global bool) []OreSearchPath {
 			Root: "ores",
 		})
 	}
+	// Legacy in-project ores (./.ailloy/ores) that were not moved to the
+	// state dir, e.g. because git tracks them.
+	if cwd, err := os.Getwd(); err == nil {
+		legacy := filepath.Join(cwd, projectstate.LegacyDirName)
+		if filepath.Clean(legacy) != filepath.Clean(absPath(projectstate.Dir())) {
+			paths = append(paths, OreSearchPath{
+				Name: "project-legacy",
+				FS:   os.DirFS(cwd),
+				Root: projectstate.LegacyDirName + "/ores",
+			})
+		}
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		paths = append(paths, OreSearchPath{
 			Name: "global",
@@ -48,4 +64,11 @@ func BuildDefaultOreSearchPaths(moldFS fs.FS, global bool) []OreSearchPath {
 	}
 	_ = global // currently only affects install-dir, not search-path order
 	return paths
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }

@@ -2,6 +2,7 @@ package projectstate
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ func isolate(t *testing.T) (string, string) {
 	project := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(EnvDir, "")
+	t.Setenv(EnvRecordsOutOfTree, "")
 	t.Chdir(project)
 	return home, project
 }
@@ -102,19 +104,104 @@ func TestDirFor_EnvOverride(t *testing.T) {
 	}
 }
 
-// Given a project that still has legacy in-project bookkeeping, When
-// MigrateLegacy runs, Then every known artifact moves into the state dir,
-// unknown files are left alone, and the project tree is cleaned up.
-func TestMigrateLegacy_MovesKnownArtifacts(t *testing.T) {
-	_, project := isolate(t)
+// writeLegacyLayout writes every kind of legacy in-project bookkeeping.
+func writeLegacyLayout(t *testing.T, project string) {
+	t.Helper()
 	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "molds: []\n")
 	mustWrite(t, filepath.Join(project, ".ailloy", "state.yaml"), "blankDirs: []\n")
 	mustWrite(t, filepath.Join(project, ".ailloy", "flux", "m.yaml"), "a: 1\n")
 	mustWrite(t, filepath.Join(project, ".ailloy", "ores", "o", "ore.yaml"), "kind: ore\n")
 	mustWrite(t, filepath.Join(project, ".ailloy", "ingots", "i", "ingot.yaml"), "name: i\n")
 	mustWrite(t, filepath.Join(project, "ailloy.lock"), "apiVersion: v1\n")
+}
 
-	res, err := MigrateLegacy(".")
+// gitAdd makes project a git work tree and stages rels, so git tracks them.
+func gitAdd(t *testing.T, project string, rels ...string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	for _, args := range [][]string{{"init", "-q"}, append([]string{"add", "--"}, rels...)} {
+		cmd := exec.Command("git", append([]string{"-C", project}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// Given no opt-in, When the record paths are resolved, Then the manifest and
+// project flux live in ./.ailloy and the lock at ./ailloy.lock, as the docs
+// tell teams to commit them.
+func TestRecordPaths_DefaultInProject(t *testing.T) {
+	isolate(t)
+	if got := RecordDir(); got != LegacyDirName {
+		t.Errorf("RecordDir() = %q, want %q", got, LegacyDirName)
+	}
+	if got := LockPath(); got != LegacyLockFileName {
+		t.Errorf("LockPath() = %q, want %q", got, LegacyLockFileName)
+	}
+}
+
+// Given AILLOY_RECORDS_OUT_OF_TREE=1, Then the record files live in the
+// state dir with everything else.
+func TestRecordPaths_OptInOutOfTree(t *testing.T) {
+	isolate(t)
+	t.Setenv(EnvRecordsOutOfTree, "1")
+	if got := RecordDir(); got != Dir() {
+		t.Errorf("RecordDir() = %q, want state dir %q", got, Dir())
+	}
+	if got, want := LockPath(), filepath.Join(Dir(), LegacyLockFileName); got != want {
+		t.Errorf("LockPath() = %q, want %q", got, want)
+	}
+}
+
+func TestRecordsOutOfTree_Values(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "false": false, "1": true, "true": true, "YES": true, "on": true} {
+		t.Setenv(EnvRecordsOutOfTree, v)
+		if got := RecordsOutOfTree(); got != want {
+			t.Errorf("%s=%q: got %v want %v", EnvRecordsOutOfTree, v, got, want)
+		}
+	}
+}
+
+// Given a legacy layout, When MigrateLegacy runs with default options, Then
+// only the rebuildable files (state.yaml, ores, ingots) move; the manifest,
+// project flux and lock stay in the project.
+func TestMigrateLegacy_DefaultMovesOnlyRebuildable(t *testing.T) {
+	_, project := isolate(t)
+	writeLegacyLayout(t, project)
+
+	res, err := MigrateLegacy(".", MigrateOptions{})
+	if err != nil {
+		t.Fatalf("MigrateLegacy: %v", err)
+	}
+	if len(res.Moved) != 3 {
+		t.Errorf("moved %v, want the 3 rebuildable items", res.Moved)
+	}
+	dir := Dir()
+	for _, rel := range []string{"state.yaml", "ores/o/ore.yaml", "ingots/i/ingot.yaml"} {
+		if !exists(filepath.Join(dir, rel)) {
+			t.Errorf("%s not moved to the state dir", rel)
+		}
+	}
+	for _, rel := range []string{".ailloy/installed.yaml", ".ailloy/flux/m.yaml", "ailloy.lock"} {
+		if !exists(filepath.Join(project, rel)) {
+			t.Errorf("record file %s must stay in the project", rel)
+		}
+	}
+	if root, ok := RootFor(dir); !ok || root == "" {
+		t.Errorf("RootFor(state dir) = %q, %v; want the project root recorded", root, ok)
+	}
+}
+
+// Given the opt-in, When MigrateLegacy runs with Records, Then every known
+// artifact moves, unknown files are left alone, and the tree is cleaned up.
+func TestMigrateLegacy_RecordsMovesEverything(t *testing.T) {
+	_, project := isolate(t)
+	t.Setenv(EnvRecordsOutOfTree, "1")
+	writeLegacyLayout(t, project)
+
+	res, err := MigrateLegacy(".", MigrateOptions{Records: true})
 	if err != nil {
 		t.Fatalf("MigrateLegacy: %v", err)
 	}
@@ -137,11 +224,58 @@ func TestMigrateLegacy_MovesKnownArtifacts(t *testing.T) {
 	if exists(filepath.Join(project, ".ailloy")) {
 		t.Error("empty legacy .ailloy/ dir should be removed")
 	}
-	if exists(filepath.Join(project, "ailloy.lock")) {
-		t.Error("legacy ailloy.lock should be moved out of the project")
+	if len(LegacyRecords(".")) != 0 {
+		t.Errorf("LegacyRecords after migrate = %v, want none", LegacyRecords("."))
 	}
-	if root, ok := RootFor(dir); !ok || root == "" {
-		t.Errorf("RootFor(state dir) = %q, %v; want the project root recorded", root, ok)
+}
+
+// Given git tracks legacy files, When MigrateLegacy runs without
+// IncludeTracked (as on every startup), Then the tracked files stay put and
+// are reported; with IncludeTracked they move.
+func TestMigrateLegacy_NeverMovesGitTrackedUnlessAsked(t *testing.T) {
+	_, project := isolate(t)
+	t.Setenv(EnvRecordsOutOfTree, "1")
+	writeLegacyLayout(t, project)
+	gitAdd(t, project, "ailloy.lock", ".ailloy/installed.yaml", ".ailloy/ores")
+
+	res, err := MigrateLegacy(".", MigrateOptions{Records: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tracked) != 3 {
+		t.Errorf("tracked = %v, want 3", res.Tracked)
+	}
+	for _, rel := range []string{"ailloy.lock", ".ailloy/installed.yaml", ".ailloy/ores/o/ore.yaml"} {
+		if !exists(filepath.Join(project, rel)) {
+			t.Errorf("git-tracked %s was moved", rel)
+		}
+	}
+	if !exists(filepath.Join(Dir(), "ingots")) {
+		t.Error("untracked ingots should still move")
+	}
+
+	res, err = MigrateLegacy(".", MigrateOptions{Records: true, IncludeTracked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Moved) != 3 || exists(filepath.Join(project, "ailloy.lock")) {
+		t.Errorf("IncludeTracked should move the tracked files; moved %v", res.Moved)
+	}
+}
+
+// Given DryRun, Then MigrateLegacy reports what would move and moves nothing.
+func TestMigrateLegacy_DryRun(t *testing.T) {
+	_, project := isolate(t)
+	writeLegacyLayout(t, project)
+	res, err := MigrateLegacy(".", MigrateOptions{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Moved) != 3 {
+		t.Errorf("dry run reported %v, want 3", res.Moved)
+	}
+	if exists(Dir()) || !exists(filepath.Join(project, ".ailloy", "ores")) {
+		t.Error("dry run must not move anything")
 	}
 }
 
@@ -149,21 +283,21 @@ func TestMigrateLegacy_MovesKnownArtifacts(t *testing.T) {
 // legacy copy is left in place (never clobber) and reported as a conflict.
 func TestMigrateLegacy_DoesNotClobber(t *testing.T) {
 	_, project := isolate(t)
-	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "legacy\n")
+	mustWrite(t, filepath.Join(project, ".ailloy", "state.yaml"), "legacy\n")
 	mustWrite(t, filepath.Join(project, ".ailloy", "plugin.json"), "{}\n")
-	mustWrite(t, filepath.Join(Dir(), "installed.yaml"), "current\n")
+	mustWrite(t, filepath.Join(Dir(), "state.yaml"), "current\n")
 
-	res, err := MigrateLegacy(".")
+	res, err := MigrateLegacy(".", MigrateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Conflicts) != 1 {
 		t.Errorf("conflicts = %v, want 1", res.Conflicts)
 	}
-	if got := mustRead(t, filepath.Join(Dir(), "installed.yaml")); got != "current\n" {
+	if got := mustRead(t, filepath.Join(Dir(), "state.yaml")); got != "current\n" {
 		t.Errorf("destination clobbered: %q", got)
 	}
-	if !exists(filepath.Join(project, ".ailloy", "installed.yaml")) {
+	if !exists(filepath.Join(project, ".ailloy", "state.yaml")) {
 		t.Error("conflicting legacy file should be left in place")
 	}
 	if !exists(filepath.Join(project, ".ailloy", "plugin.json")) {
@@ -174,7 +308,7 @@ func TestMigrateLegacy_DoesNotClobber(t *testing.T) {
 // Given nothing legacy, Then MigrateLegacy is a no-op and creates nothing.
 func TestMigrateLegacy_NoopWhenClean(t *testing.T) {
 	isolate(t)
-	res, err := MigrateLegacy(".")
+	res, err := MigrateLegacy(".", MigrateOptions{Records: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,14 +320,16 @@ func TestMigrateLegacy_NoopWhenClean(t *testing.T) {
 	}
 }
 
-// Given the override points at the legacy dir, Then .ailloy/ entries stay put
-// and only the root-level lock moves in beside them.
+// Given the override points at the legacy dir and records are opted out of
+// the tree, Then .ailloy/ entries stay put and only the root-level lock moves
+// in beside them.
 func TestMigrateLegacy_SkippedWhenOverrideIsLegacy(t *testing.T) {
 	_, project := isolate(t)
 	t.Setenv(EnvDir, ".ailloy")
+	t.Setenv(EnvRecordsOutOfTree, "1")
 	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "x\n")
 	mustWrite(t, filepath.Join(project, "ailloy.lock"), "y\n")
-	res, err := MigrateLegacy(".")
+	res, err := MigrateLegacy(".", MigrateOptions{Records: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +392,7 @@ func TestMigrateLegacy_NeverTouchesHome(t *testing.T) {
 	t.Chdir(home)
 	mustWrite(t, filepath.Join(home, ".ailloy", "installed.yaml"), "global\n")
 	mustWrite(t, filepath.Join(home, "ailloy.lock"), "global\n")
-	res, err := MigrateLegacy(".")
+	res, err := MigrateLegacy(".", MigrateOptions{Records: true, IncludeTracked: true})
 	if err != nil {
 		t.Fatal(err)
 	}

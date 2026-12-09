@@ -67,7 +67,7 @@ func TestInstallDeclaredDeps_InstallsMissingOre(t *testing.T) {
 		t.Errorf("ore not installed: %v", err)
 	}
 
-	m, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	m, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.RecordDirFor(moldDir), "installed.yaml"))
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestInstallDeclaredDeps_AppendsDependent(t *testing.T) {
 		t.Fatalf("second install: %v", err)
 	}
 
-	m, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	m, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.RecordDirFor(moldDir), "installed.yaml"))
 	if m == nil {
 		t.Fatal("manifest missing")
 	}
@@ -276,7 +276,7 @@ func TestInstallDeclaredDeps_DistinctSubpathsCoexist(t *testing.T) {
 		t.Fatalf("installDeclaredDeps: %v", err)
 	}
 
-	im, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	im, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.RecordDirFor(moldDir), "installed.yaml"))
 	if im == nil {
 		t.Fatal("manifest missing")
 	}

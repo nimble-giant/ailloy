@@ -10,6 +10,7 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/blanks"
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/mold"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // TestCastMold_CleansEmptyMultiDestDirs reproduces issue #195: when a
@@ -336,7 +337,7 @@ flux:
 	}
 
 	// Write project-scoped persisted file with target: opencode.
-	projectFlux := filepath.Join(projectStateDir(), "flux", slug+".yaml")
+	projectFlux := filepath.Join(projectstate.RecordDir(), "flux", slug+".yaml")
 	if err := os.MkdirAll(filepath.Dir(projectFlux), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +406,7 @@ flux:
 	// source string (no Reference parsing) and writes to .ailloy/flux/.
 	rawSource := "github.com/replicated-collab/foundry//molds/launch"
 	saveSlug := mold.FluxFileSlug(rawSource)
-	projectFlux := filepath.Join(projectStateDir(), "flux", saveSlug+".yaml")
+	projectFlux := filepath.Join(projectstate.RecordDir(), "flux", saveSlug+".yaml")
 	if err := os.MkdirAll(filepath.Dir(projectFlux), 0o750); err != nil {
 		t.Fatal(err)
 	}

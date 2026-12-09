@@ -1,6 +1,9 @@
 package mold_test
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"testing/fstest"
@@ -78,5 +81,33 @@ func TestBuildDefaultOreSearchPaths_GlobalFlagDoesNotChangeOrder(t *testing.T) {
 	}
 	if !reflect.DeepEqual(aNames, bNames) {
 		t.Errorf("path Name order differs: false=%v true=%v", aNames, bNames)
+	}
+}
+
+// Given ores still installed under the legacy in-project ./.ailloy/ores, Then
+// the search paths include them as "project-legacy", after the state dir.
+func TestBuildDefaultOreSearchPaths_IncludesLegacyProjectOres(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AILLOY_PROJECT_STATE_DIR", "")
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(".ailloy", "ores", "legacy"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".ailloy", "ores", "legacy", "ore.yaml"), []byte("name: legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, p := range mold.BuildDefaultOreSearchPaths(fstest.MapFS{}, false) {
+		names = append(names, p.Name)
+		if p.Name == "project-legacy" {
+			if _, err := fs.Stat(p.FS, p.Root+"/legacy/ore.yaml"); err != nil {
+				t.Errorf("project-legacy path cannot see the legacy ore: %v", err)
+			}
+		}
+	}
+	want := []string{"mold-local", "project", "project-legacy", "global"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("search path order = %v, want %v", names, want)
 	}
 }

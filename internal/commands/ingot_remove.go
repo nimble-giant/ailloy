@@ -77,6 +77,11 @@ func runIngotRemove(_ *cobra.Command, args []string) error {
 	if err := os.RemoveAll(baseDir); err != nil {
 		return fmt.Errorf("removing %s: %w", baseDir, err)
 	}
+	if !ingotRemoveGlobal {
+		if err := removeLegacyArtifact("ingots", name); err != nil {
+			return err
+		}
+	}
 	// Drop entry from manifest. Ingots have no Alias, so match strictly by Name.
 	kept := manifest.Ingots[:0]
 	for _, e := range manifest.Ingots {

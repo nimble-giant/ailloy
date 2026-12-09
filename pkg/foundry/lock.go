@@ -15,15 +15,15 @@ import (
 const LockFileName = "ailloy.lock"
 
 // ProjectLockPath returns the lock path for the project rooted at the
-// current working directory. Like the installed manifest it lives in the
-// project's state dir under ~/.ailloy/projects/, not in the project tree.
+// current working directory: ./ailloy.lock by default, or the project's state
+// dir when AILLOY_RECORDS_OUT_OF_TREE is set.
 func ProjectLockPath() string {
 	return ProjectLockPathFor(".")
 }
 
 // ProjectLockPathFor returns the lock path for the project rooted at root.
 func ProjectLockPathFor(root string) string {
-	return filepath.Join(projectstate.DirFor(root), LockFileName)
+	return projectstate.LockPathFor(root)
 }
 
 // LockEntry records the resolved version of a single mold dependency.

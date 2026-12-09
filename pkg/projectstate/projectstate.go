@@ -1,21 +1,31 @@
 // Package projectstate locates ailloy's per-project bookkeeping.
 //
-// Ailloy tracks what it cast into a project (installed manifest, lock file,
-// persisted flux, installed ores/ingots, install state). None of that is part
-// of a mold's distributable output, so it lives outside the project tree, in
-// the user's global ailloy directory:
+// Ailloy tracks two kinds of per-project files:
 //
-//	~/.ailloy/projects/<project-name>-<hash>/
+//   - Rebuildable files: installed ores, installed ingots and the install
+//     state (state.yaml). Nothing reproduces from them; ailloy can rebuild
+//     them from the record files. They live outside the project tree, in the
+//     user's global ailloy directory:
 //
-// <hash> is derived from the project's absolute path, so each checkout gets
-// its own state dir and the same checkout always maps to the same one. A
-// project.yaml file inside records the project root so the dirs stay
-// discoverable (`ailloy state list`).
+//     ~/.ailloy/projects/<project-name>-<hash>/
 //
-// Set AILLOY_PROJECT_STATE_DIR to override the location. A relative value
-// resolves against the project root, so ".ailloy" keeps all state (lock
-// included, as .ailloy/ailloy.lock) inside the project, for teams that want
-// it committed.
+//     <hash> is derived from the project's absolute path, so each checkout
+//     gets its own state dir and the same checkout always maps to the same
+//     one. A project.yaml file inside records the project root so the dirs
+//     stay discoverable (`ailloy state list`).
+//
+//   - Record files: the installed manifest (.ailloy/installed.yaml), the lock
+//     (ailloy.lock) and persisted project flux (.ailloy/flux/). Teams commit
+//     these so casts, `recast` and `quench --verify` are reproducible, so by
+//     default they stay in the project.
+//
+// Set AILLOY_PROJECT_STATE_DIR to move the state dir. A relative value
+// resolves against the project root.
+//
+// Set AILLOY_RECORDS_OUT_OF_TREE=1 to opt in to keeping the record files in
+// the state dir too, so nothing but rendered mold output lands in the
+// project. Existing in-tree record files move only on an explicit
+// `ailloy state migrate`.
 package projectstate
 
 import (
@@ -26,6 +36,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -36,6 +47,9 @@ import (
 const (
 	// EnvDir overrides the per-project state directory.
 	EnvDir = "AILLOY_PROJECT_STATE_DIR"
+	// EnvRecordsOutOfTree opts in to keeping the record files (installed
+	// manifest, lock, project flux) in the state dir instead of the project.
+	EnvRecordsOutOfTree = "AILLOY_RECORDS_OUT_OF_TREE"
 	// LegacyDirName is the in-project directory ailloy used before state
 	// moved to the user's global ailloy directory.
 	LegacyDirName = ".ailloy"
@@ -47,9 +61,49 @@ const (
 	metaFileName   = "project.yaml"
 )
 
-// legacyItems are the bookkeeping entries under the legacy .ailloy/ dir that
-// MigrateLegacy moves. Anything else in .ailloy/ is left alone.
-var legacyItems = []string{"installed.yaml", "state.yaml", "flux", "ores", "ingots"}
+// rebuildableItems are the entries under the legacy .ailloy/ dir that always
+// belong in the state dir.
+var rebuildableItems = []string{"state.yaml", "ores", "ingots"}
+
+// recordItems are the entries under .ailloy/ that stay in the project unless
+// RecordsOutOfTree is set. ailloy.lock at the project root is a record too.
+var recordItems = []string{"installed.yaml", "flux"}
+
+// RecordsOutOfTree reports whether the user opted in to keeping record files
+// (installed manifest, lock, project flux) in the state dir.
+func RecordsOutOfTree() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvRecordsOutOfTree))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// RecordDir returns where the current project's record files live.
+func RecordDir() string { return RecordDirFor(".") }
+
+// RecordDirFor returns where record files (installed.yaml, flux/) live for
+// the project rooted at projectRoot: <root>/.ailloy by default, or the state
+// dir when RecordsOutOfTree is set.
+func RecordDirFor(projectRoot string) string {
+	if RecordsOutOfTree() {
+		return DirFor(projectRoot)
+	}
+	return filepath.Join(projectRoot, LegacyDirName)
+}
+
+// LockPath returns the current project's lock path.
+func LockPath() string { return LockPathFor(".") }
+
+// LockPathFor returns the lock path for the project rooted at projectRoot:
+// <root>/ailloy.lock by default, or <state dir>/ailloy.lock when
+// RecordsOutOfTree is set.
+func LockPathFor(projectRoot string) string {
+	if RecordsOutOfTree() {
+		return filepath.Join(DirFor(projectRoot), LegacyLockFileName)
+	}
+	return filepath.Join(projectRoot, LegacyLockFileName)
+}
 
 // Dir returns the state dir for the project rooted at the current working
 // directory.
@@ -202,15 +256,32 @@ type MigrationResult struct {
 	Dir       string   // destination state dir
 	Moved     []string // legacy paths moved into Dir
 	Conflicts []string // legacy paths left in place because Dir already had them
+	Tracked   []string // legacy paths tracked by git (left in place unless IncludeTracked)
 }
 
-// MigrateLegacy moves ailloy bookkeeping out of the project tree
-// (.ailloy/{installed.yaml,state.yaml,flux,ores,ingots} and ailloy.lock) into
-// the project's state dir. Existing destination entries are never
-// overwritten; those legacy entries stay put and are reported as conflicts.
-// The legacy .ailloy/ dir is removed once empty. Entries already at their
-// destination (AILLOY_PROJECT_STATE_DIR=.ailloy) are skipped.
-func MigrateLegacy(projectRoot string) (MigrationResult, error) {
+// MigrateOptions controls MigrateLegacy.
+type MigrateOptions struct {
+	// Records also moves the record files (.ailloy/installed.yaml,
+	// .ailloy/flux, ailloy.lock). Only meaningful with RecordsOutOfTree.
+	Records bool
+	// IncludeTracked moves paths even when git tracks them. Without it,
+	// tracked paths are left in place and reported in Tracked.
+	IncludeTracked bool
+	// DryRun reports what would move without touching anything.
+	DryRun bool
+}
+
+type migrateItem struct{ rel, src, dst string }
+
+// MigrateLegacy moves ailloy bookkeeping out of the project tree into the
+// project's state dir: always the rebuildable files
+// (.ailloy/{state.yaml,ores,ingots}), and the record files
+// (.ailloy/{installed.yaml,flux} and ailloy.lock) when opts.Records is set.
+// Paths tracked by git are left alone unless opts.IncludeTracked is set.
+// Existing destination entries are never overwritten; those legacy entries
+// stay put and are reported as conflicts. The legacy .ailloy/ dir is removed
+// once empty. Entries already at their destination are skipped.
+func MigrateLegacy(projectRoot string, opts MigrateOptions) (MigrationResult, error) {
 	dest := DirFor(projectRoot)
 	res := MigrationResult{Dir: dest}
 	legacyDir := filepath.Join(projectRoot, LegacyDirName)
@@ -220,20 +291,25 @@ func MigrateLegacy(projectRoot string) (MigrationResult, error) {
 		return res, nil
 	}
 
-	type item struct{ rel, src, dst string }
-	var items []item
-	for _, name := range legacyItems {
-		items = append(items, item{
+	names := rebuildableItems
+	if opts.Records {
+		names = append(append([]string{}, recordItems...), rebuildableItems...)
+	}
+	var items []migrateItem
+	for _, name := range names {
+		items = append(items, migrateItem{
 			rel: filepath.Join(LegacyDirName, name),
 			src: filepath.Join(legacyDir, name),
 			dst: filepath.Join(dest, name),
 		})
 	}
-	items = append(items, item{
-		rel: LegacyLockFileName,
-		src: filepath.Join(projectRoot, LegacyLockFileName),
-		dst: filepath.Join(dest, LegacyLockFileName),
-	})
+	if opts.Records {
+		items = append(items, migrateItem{
+			rel: LegacyLockFileName,
+			src: filepath.Join(projectRoot, LegacyLockFileName),
+			dst: filepath.Join(dest, LegacyLockFileName),
+		})
+	}
 
 	for _, it := range items {
 		if _, err := os.Lstat(it.src); err != nil {
@@ -246,6 +322,16 @@ func MigrateLegacy(projectRoot string) (MigrationResult, error) {
 			res.Conflicts = append(res.Conflicts, it.rel)
 			continue
 		}
+		if GitTracked(projectRoot, it.rel) {
+			res.Tracked = append(res.Tracked, it.rel)
+			if !opts.IncludeTracked {
+				continue
+			}
+		}
+		if opts.DryRun {
+			res.Moved = append(res.Moved, it.rel)
+			continue
+		}
 		if err := os.MkdirAll(dest, 0o750); err != nil { // #nosec G301
 			return res, fmt.Errorf("creating state dir: %w", err)
 		}
@@ -255,13 +341,44 @@ func MigrateLegacy(projectRoot string) (MigrationResult, error) {
 		res.Moved = append(res.Moved, it.rel)
 	}
 
-	if len(res.Moved) > 0 {
+	if len(res.Moved) > 0 && !opts.DryRun {
 		if err := writeMeta(dest, canonical(projectRoot)); err != nil {
 			return res, fmt.Errorf("recording project root: %w", err)
 		}
 		_ = os.Remove(legacyDir) // only succeeds when empty
 	}
 	return res, nil
+}
+
+// LegacyRecords returns the record files still in the project tree
+// (.ailloy/installed.yaml, .ailloy/flux, ailloy.lock) as project-relative
+// paths, skipping any that already are the active record location.
+func LegacyRecords(projectRoot string) []string {
+	var out []string
+	check := func(rel, active string) {
+		src := filepath.Join(projectRoot, rel)
+		if _, err := os.Lstat(src); err != nil {
+			return
+		}
+		if canonical(src) == canonical(active) {
+			return
+		}
+		out = append(out, rel)
+	}
+	for _, name := range recordItems {
+		check(filepath.Join(LegacyDirName, name), filepath.Join(RecordDirFor(projectRoot), name))
+	}
+	check(LegacyLockFileName, LockPathFor(projectRoot))
+	return out
+}
+
+// GitTracked reports whether git tracks rel (a file, or any file under a
+// directory) in the repository containing projectRoot. It returns false when
+// git is unavailable or projectRoot is not in a work tree.
+func GitTracked(projectRoot, rel string) bool {
+	cmd := exec.Command("git", "-C", projectRoot, "ls-files", "-z", "--", rel) // #nosec G204 -- fixed binary, ailloy-owned paths
+	out, err := cmd.Output()
+	return err == nil && len(out) > 0
 }
 
 // move renames src to dst, falling back to copy+remove across filesystems.

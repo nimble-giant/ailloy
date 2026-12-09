@@ -85,7 +85,7 @@ func setDottedKey(m map[string]any, key string, value any) error {
 
 // resolveProjectPath returns the project-scoped flux file path for a mold.
 func resolveProjectPath(moldName string) string {
-	return filepath.Join(projectstate.Dir(), "flux", moldName+".yaml")
+	return filepath.Join(projectstate.RecordDir(), "flux", moldName+".yaml")
 }
 
 // resolveGlobalPath returns the global-scoped flux file path for a mold.
@@ -180,7 +180,7 @@ func persistFoundryOverrides(
 		var path string
 		switch target {
 		case SaveTargetProject:
-			path = filepath.Join(projectstate.Dir(), "flux", slug+".yaml")
+			path = filepath.Join(projectstate.RecordDir(), "flux", slug+".yaml")
 		case SaveTargetGlobal:
 			home, err := os.UserHomeDir()
 			if err != nil {

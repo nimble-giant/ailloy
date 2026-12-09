@@ -182,15 +182,15 @@ func UninstallMold(manifestPath, source, subpath string, opts UninstallOptions) 
 // projectRootForManifest returns the root that cast recorded files relative
 // to.
 //
-// A manifest in the current project's state dir maps to "."; one in another
+// A manifest in the current project's record dir maps to "."; one in another
 // project's state dir maps to the root recorded in its project.yaml. For the
-// legacy layout, ".ailloy/installed.yaml" maps to "." and
+// in-project layout, ".ailloy/installed.yaml" maps to "." and
 // "/home/u/.ailloy/installed.yaml" (the global manifest) maps to "/home/u":
 // the parent of the directory holding the manifest file. Otherwise fall back
 // to the manifest's directory.
 func projectRootForManifest(manifestPath string) string {
 	dir := filepath.Dir(manifestPath)
-	if filepath.Clean(dir) == filepath.Clean(projectstate.Dir()) {
+	if filepath.Clean(dir) == filepath.Clean(projectstate.RecordDir()) {
 		return "."
 	}
 	if root, ok := projectstate.RootFor(dir); ok {
@@ -202,12 +202,15 @@ func projectRootForManifest(manifestPath string) string {
 	return dir
 }
 
-// lockPathForManifest returns the lock that sits alongside manifestPath: a
-// sibling in a project state dir, or <root>/ailloy.lock for the legacy and
-// global layouts.
+// lockPathForManifest returns the lock that belongs with manifestPath: the
+// current project's lock for its own manifest, <root>/ailloy.lock for the
+// in-project and global layouts, or a sibling in another project's state dir.
 func lockPathForManifest(manifestPath, rootDir string) string {
 	dir := filepath.Dir(manifestPath)
-	if filepath.Clean(dir) != filepath.Clean(projectstate.Dir()) && filepath.Base(dir) == ".ailloy" {
+	if filepath.Clean(dir) == filepath.Clean(projectstate.RecordDir()) {
+		return projectstate.LockPath()
+	}
+	if filepath.Base(dir) == ".ailloy" {
 		return filepath.Join(rootDir, LockFileName)
 	}
 	return filepath.Join(dir, LockFileName)
