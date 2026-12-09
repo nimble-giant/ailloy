@@ -16,6 +16,7 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/merge"
 	"github.com/nimble-giant/ailloy/pkg/mold"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"github.com/nimble-giant/ailloy/pkg/smelt"
 	"github.com/nimble-giant/ailloy/pkg/styles"
 	"github.com/spf13/cobra"
@@ -231,7 +232,9 @@ func runForge(_ *cobra.Command, args []string) error {
 
 // buildIngotResolver creates an IngotResolver with the standard search path order:
 // mold source root (so bundled ingots are found when casting from a remote or
-// path mold), current directory (mold-local), project .ailloy/, global ~/.ailloy/.
+// path mold), current directory (mold-local), the project state dir
+// (~/.ailloy/projects/<project>/), the legacy in-project ./.ailloy/ (ingots
+// that were not moved), global ~/.ailloy/.
 // moldRoot may be empty when the mold has no on-disk root (e.g., embedded molds).
 func buildIngotResolver(flux map[string]any, moldRoot string) *mold.IngotResolver {
 	var searchPaths []string
@@ -241,8 +244,15 @@ func buildIngotResolver(flux map[string]any, moldRoot string) *mold.IngotResolve
 	}
 	searchPaths = append(searchPaths, ".")
 
-	if _, err := os.Stat(".ailloy"); err == nil {
-		searchPaths = append(searchPaths, ".ailloy")
+	if stateDir := projectStateDir(); stateDir != "" {
+		if _, err := os.Stat(stateDir); err == nil {
+			searchPaths = append(searchPaths, stateDir)
+		}
+	}
+	if legacy := projectstate.LegacyDirName; filepath.Clean(legacy) != filepath.Clean(projectStateDir()) {
+		if _, err := os.Stat(legacy); err == nil {
+			searchPaths = append(searchPaths, legacy)
+		}
 	}
 
 	if homeDir, err := os.UserHomeDir(); err == nil {

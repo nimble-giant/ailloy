@@ -1,20 +1,44 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// projectLockPath returns the lock path inside the current project.
-func projectLockPath() string {
-	return foundry.LockFileName
+// projectStateDir returns the current project's state dir. It lives under
+// ~/.ailloy/projects/, outside the project tree, and holds the rebuildable
+// bookkeeping (installed ores/ingots, install state). Record files (manifest,
+// lock, project flux) join it only with AILLOY_RECORDS_OUT_OF_TREE.
+func projectStateDir() string {
+	return projectstate.Dir()
 }
 
-// projectManifestPath returns the installed-manifest path inside the current project.
+// removeLegacyArtifact removes a project-scope ore or ingot still installed
+// under the legacy in-project .ailloy/<kinds>/<name>, when that differs from
+// the state dir.
+func removeLegacyArtifact(kinds, name string) error {
+	if filepath.Clean(projectstate.LegacyDirName) == filepath.Clean(projectStateDir()) {
+		return nil
+	}
+	dir := filepath.Join(projectstate.LegacyDirName, kinds, name)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("removing %s: %w", dir, err)
+	}
+	return nil
+}
+
+// projectLockPath returns the current project's lock path.
+func projectLockPath() string {
+	return foundry.ProjectLockPath()
+}
+
+// projectManifestPath returns the current project's installed-manifest path.
 func projectManifestPath() string {
-	return foundry.InstalledManifestPath
+	return foundry.ProjectManifestPath()
 }
 
 // globalLockPath returns the lock path under the user's home directory.

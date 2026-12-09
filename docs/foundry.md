@@ -232,7 +232,7 @@ space toggle · enter cast all · / search · c clear · r refresh · j/k move
 | **Discover** | Browse the merged catalog across every effective foundry. Nested foundries declared via `foundries:` are resolved transitively, and nested-foundry molds render with a faint `via parent → child` annotation showing their resolution chain. Multi-select with `space`, install all selected with `enter`. Live filter with `/`. The "Recent" section highlights molds whose foundry was indexed in the last 7 days (top 10). Already-installed molds show a blue `● installed <version>` badge. Press `f` on any mold to open the [flux value picker](#flux-value-picker). |
 | **Installed** | List every casted mold across project (`./ailloy.lock`) and global (`~/ailloy.lock`) scope. `u` re-casts to the latest version; `x` uninstalls (uses the install manifest, skips files modified since cast). Pre-manifest legacy entries display a yellow warning. Press `f` to edit flux values for the highlighted mold. |
 | **Foundries** | Add (`a`), remove (`d`), or refresh (`r`) registered foundry indexes. The verified default is rendered as a built-in entry and can't be removed. |
-| **Health** | Drift checks (orphaned molds whose foundry no longer indexes them, legacy install manifests) plus `assay` findings against the rendered blank directories from `.ailloy/state.yaml`. `r` re-runs the checks. |
+| **Health** | Drift checks (orphaned molds whose foundry no longer indexes them, legacy install manifests) plus `assay` findings against the rendered blank directories from the project's `state.yaml` (in its state dir). `r` re-runs the checks. |
 
 #### Key bindings
 
@@ -521,12 +521,12 @@ After download, the manifest (`mold.yaml` or `ingot.yaml`) is validated and the 
 Ingots are reusable template components that can be included in molds via the `{{ingot "name"}}` template function. Use `ingot add` to download an ingot and register it in your project:
 
 ```bash
-# Download and install an ingot into .ailloy/ingots/
+# Download and install an ingot into <state dir>/ingots/
 ailloy ingot add github.com/my-org/my-ingot@v1.0.0
 ailloy add ingot github.com/my-org/my-ingot@v1.0.0
 ```
 
-This copies the ingot files into `.ailloy/ingots/<name>/` where the template engine can resolve them during `cast` and `forge`.
+This copies the ingot files into `<state dir>/ingots/<name>/` (`ailloy state path`) where the template engine can resolve them during `cast` and `forge`.
 
 ## Bidirectional Commands
 

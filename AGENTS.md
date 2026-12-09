@@ -54,6 +54,7 @@ Key CLI commands for working with molds:
 - **recast**: Re-resolve installed molds to newer versions AND re-render their content (alias: `upgrade`); refreshes `.ailloy/installed.yaml` and (if present) `ailloy.lock`. Accepts `--set`, `--values`/`-f`, `--with-workflows`, and `--force-replace-on-parse-error` — flags layer on top of the options the original cast recorded in the manifest.
 - **quench**: Opt in to `ailloy.lock` by pinning everything in `.ailloy/installed.yaml`; supports `--verify` (CI drift check) and `--global`
 - **evolve** (`reinstall`): Self-upgrade the ailloy CLI binary in place from the latest GitHub release; supports `--check`, `--version`, `--force`, and `--no-animate`. Refuses on Homebrew installs (use `brew upgrade nimble-giant/tap/ailloy`)
+- **state** (`path`, `list`, `migrate`): Locate ailloy's per-project state dir (`~/.ailloy/projects/<project>-<hash>/`), which holds installed ores, ingots and `state.yaml`. Record files (`.ailloy/installed.yaml`, `.ailloy/flux/`, `ailloy.lock`) stay in the project unless `AILLOY_RECORDS_OUT_OF_TREE=1`; they and any git-tracked files move only on `state migrate` (`--yes` for tracked files). `AILLOY_PROJECT_STATE_DIR` moves the state dir
 - **cache clear**: Clear ailloy's on-disk cache (mold artifacts and foundry indexes under `~/.ailloy/cache/`). Supports `--molds`, `--indexes`, `--dry-run`, `--yes`. Bidirectional: `clear cache` also works.
 
 ## Usage

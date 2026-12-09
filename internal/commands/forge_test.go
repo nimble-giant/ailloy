@@ -160,3 +160,19 @@ func mustWrite(t *testing.T, path, content string) {
 		t.Fatalf("writing %s: %v", path, err)
 	}
 }
+
+// Given an ingot still installed under the legacy in-project .ailloy/ingots
+// (e.g. git tracks it, so startup did not move it), When a blank uses it,
+// Then the resolver still finds it.
+func TestBuildIngotResolver_FallsBackToLegacyProjectDir(t *testing.T) {
+	stateTestProject(t)
+	writeFile(t, filepath.Join(".ailloy", "ingots", "legacy.md"), "Legacy ingot content")
+
+	got, err := buildIngotResolver(map[string]any{}, "").Resolve("legacy")
+	if err != nil {
+		t.Fatalf("Resolve(\"legacy\"): %v", err)
+	}
+	if !strings.Contains(got, "Legacy ingot content") {
+		t.Errorf("resolved content = %q", got)
+	}
+}
