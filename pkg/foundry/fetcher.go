@@ -1,6 +1,7 @@
 package foundry
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,6 +16,8 @@ import (
 type Fetcher struct {
 	git      GitRunner
 	cacheDir string
+	// ctx bounds waits on the repo cache lock. Nil means wait indefinitely.
+	ctx context.Context
 }
 
 // NewFetcher creates a Fetcher that caches into the default cache directory.
@@ -34,7 +37,16 @@ func NewFetcherWithCacheDir(git GitRunner, cacheDir string) *Fetcher {
 
 // Fetch resolves and extracts a mold version, returning an fs.FS rooted at
 // the (possibly subpath-navigated) mold directory along with its on-disk root.
+//
+// Cache writes for one repo are serialized across goroutines and processes
+// (see lockRepo), and a version snapshot only appears once it is complete.
 func (f *Fetcher) Fetch(ref *Reference, resolved *ResolvedVersion) (fs.FS, string, error) {
+	unlock, err := lockRepo(f.ctx, RepoCacheDir(f.cacheDir, ref))
+	if err != nil {
+		return nil, "", fmt.Errorf("locking foundry cache: %w", err)
+	}
+	defer unlock()
+
 	if err := f.ensureBareClone(ref); err != nil {
 		return nil, "", fmt.Errorf("ensuring bare clone: %w", err)
 	}
@@ -65,7 +77,13 @@ func (f *Fetcher) Fetch(ref *Reference, resolved *ResolvedVersion) (fs.FS, strin
 // the manifest exists but declares no version (the caller falls back to the
 // tag-embedded semver).
 func (f *Fetcher) MoldVersionReaderFor(ref *Reference) (MoldVersionReader, error) {
-	if err := f.ensureBareClone(ref); err != nil {
+	unlock, err := lockRepo(f.ctx, RepoCacheDir(f.cacheDir, ref))
+	if err != nil {
+		return nil, fmt.Errorf("locking foundry cache: %w", err)
+	}
+	err = f.ensureBareClone(ref)
+	unlock()
+	if err != nil {
 		return nil, fmt.Errorf("ensuring bare clone: %w", err)
 	}
 	bareDir := BareCloneDir(f.cacheDir, ref)
@@ -115,7 +133,8 @@ func (f *Fetcher) MoldVersionReaderFor(ref *Reference) (MoldVersionReader, error
 	}, nil
 }
 
-// ensureBareClone creates or updates the bare clone for the reference.
+// ensureBareClone creates or updates the bare clone for the reference. The
+// caller must hold the repo lock.
 func (f *Fetcher) ensureBareClone(ref *Reference) error {
 	bareDir := BareCloneDir(f.cacheDir, ref)
 
@@ -131,27 +150,45 @@ func (f *Fetcher) ensureBareClone(ref *Reference) error {
 		return nil
 	}
 
-	// Create parent directories.
-	if err := os.MkdirAll(filepath.Dir(bareDir), 0750); err != nil {
+	// Clone into a temp dir and rename it into place, so an interrupted
+	// clone never leaves a half-made bare repo that blocks the next one.
+	repoDir := filepath.Dir(bareDir)
+	if err := os.MkdirAll(repoDir, 0750); err != nil {
 		return fmt.Errorf("creating cache directory: %w", err)
 	}
+	tmp, err := os.MkdirTemp(repoDir, tmpSnapshotPrefix+"git-")
+	if err != nil {
+		return fmt.Errorf("creating temp clone directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
 
-	out, err := f.git("clone", "--bare", ref.CloneURL(), bareDir)
+	out, err := f.git("clone", "--bare", ref.CloneURL(), tmp)
 	if err != nil {
 		return fmt.Errorf("git clone --bare %s: %w\n%s", ref.CloneURL(), err, out)
+	}
+	// A leftover bareDir without HEAD is debris from an older, non-atomic
+	// clone; clear it so the rename can land.
+	if err := os.RemoveAll(bareDir); err != nil {
+		return fmt.Errorf("clearing stale clone: %w", err)
+	}
+	if err := os.Rename(tmp, bareDir); err != nil {
+		return fmt.Errorf("installing bare clone: %w", err)
 	}
 	return nil
 }
 
+// tmpSnapshotPrefix marks in-progress clone and snapshot directories. They
+// live next to the finished ones (same filesystem, so the final rename is
+// atomic) and are skipped by ListCachedMolds.
+const tmpSnapshotPrefix = ".tmp-"
+
 // checkoutVersion extracts a specific version from the bare clone into a
-// version directory using git archive.
+// version directory using git archive. It extracts into a temp dir and
+// renames it into place, so readers never see a half-written snapshot. The
+// caller must hold the repo lock.
 func (f *Fetcher) checkoutVersion(ref *Reference, resolved *ResolvedVersion) error {
 	bareDir := BareCloneDir(f.cacheDir, ref)
 	vDir := VersionDir(f.cacheDir, ref, resolved.Tag)
-
-	if err := os.MkdirAll(vDir, 0750); err != nil {
-		return fmt.Errorf("creating version directory: %w", err)
-	}
 
 	// Use git archive to extract files without a working tree.
 	out, err := f.git("-C", bareDir, "archive", "--format=tar", resolved.Tag)
@@ -159,11 +196,35 @@ func (f *Fetcher) checkoutVersion(ref *Reference, resolved *ResolvedVersion) err
 		return fmt.Errorf("git archive %s: %w\n%s", resolved.Tag, err, out)
 	}
 
-	// Extract tar into version directory.
-	if err := extractTar(out, vDir); err != nil {
-		return fmt.Errorf("extracting archive: %w", err)
+	// An existing snapshot without the manifest we need is either a complete
+	// snapshot fetched for a different subpath or debris from an older,
+	// non-atomic ailloy. Other readers may hold it open, so never remove it:
+	// re-extract over it in place (tag content is identical).
+	if _, err := os.Stat(vDir); err == nil {
+		if err := extractTar(out, vDir); err != nil {
+			return fmt.Errorf("extracting archive: %w", err)
+		}
+		return nil
 	}
 
+	// Branch names can contain slashes, so the snapshot may sit below the
+	// repo dir; stage the temp dir in its real parent.
+	parent := filepath.Dir(vDir)
+	if err := os.MkdirAll(parent, 0750); err != nil {
+		return fmt.Errorf("creating version directory: %w", err)
+	}
+	tmp, err := os.MkdirTemp(parent, tmpSnapshotPrefix+"snap-")
+	if err != nil {
+		return fmt.Errorf("creating temp version directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+
+	if err := extractTar(out, tmp); err != nil {
+		return fmt.Errorf("extracting archive: %w", err)
+	}
+	if err := os.Rename(tmp, vDir); err != nil {
+		return fmt.Errorf("installing version directory: %w", err)
+	}
 	return nil
 }
 
