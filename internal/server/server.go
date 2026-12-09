@@ -203,6 +203,11 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) {
 		var he *Error
 		if errors.As(err, &he) {
 			status, msg = he.Status, he.Error()
+			// A 5xx reason is kept, but server paths and fetched URLs
+			// (which may carry credentials) are not sent to the client.
+			if status >= http.StatusInternalServerError {
+				msg = redactServerDetail(msg)
+			}
 		}
 		s.cfg.Logger.Printf("cast %s: %d %v", req.Mold, status, err)
 		writeError(w, status, msg)
