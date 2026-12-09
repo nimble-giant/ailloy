@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
@@ -270,6 +271,12 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 // without a network round-trip. The dep's declared `version` is reused as
 // the recorded version for local refs (they have no resolved tag).
 func resolveDepFS(ref, declaredVersion string, global bool) (fs.FS, string, string, string, string, error) {
+	return resolveDepFSContext(context.Background(), ref, declaredVersion, global)
+}
+
+// resolveDepFSContext is resolveDepFS with a context that cancels the
+// foundry fetch (git commands and cache-lock waits).
+func resolveDepFSContext(ctx context.Context, ref, declaredVersion string, global bool) (fs.FS, string, string, string, string, error) {
 	if foundry.IsRemoteReference(ref) {
 		// Fold the dependency's declared version constraint into the reference.
 		// An ore/ingot source string carries no @version (the constraint lives
@@ -288,7 +295,7 @@ func resolveDepFS(ref, declaredVersion string, global bool) (fs.FS, string, stri
 			}
 		}
 
-		var resolveOpts []foundry.ResolveOption
+		resolveOpts := []foundry.ResolveOption{foundry.WithContext(ctx)}
 		if global {
 			resolveOpts = append(resolveOpts, foundry.WithLockPath(globalLockPath()))
 		}
