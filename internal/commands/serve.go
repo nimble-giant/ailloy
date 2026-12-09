@@ -57,7 +57,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serveAddr, "addr", "127.0.0.1:8080", "address to listen on (use :8080 to listen on all interfaces)")
 	serveCmd.Flags().StringVar(&serveTokenFile, "token-file", "", "file of accepted bearer tokens, one per line")
 	serveCmd.Flags().BoolVar(&servePublic, "public", false, "serve casts without authentication")
-	serveCmd.Flags().StringArrayVar(&serveAllowSources, "allow-source", nil, "only cast molds under this host/owner[/repo] prefix (repeatable; this or --allow-any-source is required)")
+	serveCmd.Flags().StringArrayVar(&serveAllowSources, "allow-source", nil, "only cast molds from this host/owner[/repo], matched on whole path segments (repeatable; this or --allow-any-source is required)")
 	serveCmd.Flags().BoolVar(&serveAllowAny, "allow-any-source", false, "cast molds from any git host the server can reach (instead of --allow-source)")
 	serveCmd.Flags().IntVar(&serveMaxConcurrent, "max-concurrent", 8, "maximum casts rendered at once; extra requests get 503")
 	serveCmd.Flags().StringVar(&serveWorkdir, "workdir", "", "working directory for the server process (default: a fresh temp dir)")

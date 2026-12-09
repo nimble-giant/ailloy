@@ -22,7 +22,7 @@ The response is exactly what `ailloy cast` would write into the project, rendere
 | `--addr` | `127.0.0.1:8080` | Listen address. Use `:8080` to listen on all interfaces. |
 | `--token-file` | none | Accepted bearer tokens, one per line (`#` comments allowed). |
 | `--public` | `false` | Serve casts with no authentication. |
-| `--allow-source` | none | Only cast molds under this `host/owner[/repo]` prefix. Repeatable. This or `--allow-any-source` is required. |
+| `--allow-source` | none | Only cast molds from this `host/owner[/repo]`. Matches whole path segments, case-insensitively: `github.com/acme` admits `github.com/acme/molds` but not `github.com/acme-evil/molds`. Repeatable. This or `--allow-any-source` is required. |
 | `--allow-any-source` | `false` | Cast molds from any git host the server can reach. Mutually exclusive with `--allow-source`. |
 | `--max-concurrent` | `8` | Casts rendered at once. Extra requests get `503` with `Retry-After`. |
 | `--workdir` | temp dir | Working directory for the server process. |
@@ -94,6 +94,7 @@ Errors are JSON: `{"error": "..."}`.
 | `401` | Missing or wrong bearer token. |
 | `403` | `mold` is outside `--allow-source`. |
 | `422` | The mold failed to render (template error, missing ingot, `requires.ailloy` unmet). |
+| `500` | Unexpected server failure. The body says only `internal error`; details are in the server log. |
 | `502` | The foundry or a dependency could not be resolved. |
 | `503` | `--max-concurrent` casts already running. |
 

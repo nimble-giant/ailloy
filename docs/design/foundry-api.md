@@ -68,7 +68,7 @@ The server renders the whole cast before writing the first byte. That keeps fail
 - Bearer tokens from `--token-file` and `AILLOY_SERVE_TOKENS`, compared as SHA-256 digests in constant time.
 - The server refuses to start without tokens unless `--public` is passed; both together is an error.
 - Private foundries use the server's own git credentials. Token holders can read any mold those credentials reach, and the server can reach internal git hosts on its network, so it refuses to start without a source policy: `--allow-source` naming the intended orgs or repos, or an explicit `--allow-any-source`.
-- `--allow-source` gates the requested mold, not its declared dependencies: an allowed mold may pull ores and ingots from other foundries the server can reach. Molds under an allowed prefix are trusted to that extent.
+- `--allow-source` gates the requested mold, not its declared dependencies: an allowed mold may pull ores and ingots from other foundries the server can reach. Molds under an allowed `host/owner[/repo]` (matched on whole path segments) are trusted to that extent.
 - TLS is left to the reverse proxy or platform in front of the server.
 
 Tokens are flat for now. Per-token source scopes (`token → [github.com/acme/*]`) and OIDC/JWT verification are natural next steps if hosts need them.

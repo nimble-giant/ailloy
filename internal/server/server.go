@@ -197,13 +197,15 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		status := http.StatusInternalServerError
+		// Only an *Error carries a client-safe message. Anything else may
+		// hold server-local paths or remote URLs, so it stays in the log.
+		status, msg := http.StatusInternalServerError, "internal error"
 		var he *Error
 		if errors.As(err, &he) {
-			status = he.Status
+			status, msg = he.Status, he.Error()
 		}
 		s.cfg.Logger.Printf("cast %s: %d %v", req.Mold, status, err)
-		writeError(w, status, err.Error())
+		writeError(w, status, msg)
 		return
 	}
 	for i, f := range res.Files {
@@ -280,9 +282,11 @@ func (s *server) decodeRequest(r *http.Request) (CastRequest, error) {
 }
 
 // safeArchivePath normalizes a destination path and rejects anything that
-// could escape the extraction directory.
+// could escape the extraction directory on any client OS. A colon is refused
+// anywhere: Windows reads "C:x" as drive-relative and "f:s" as an alternate
+// data stream.
 func safeArchivePath(p string) (string, bool) {
-	if p == "" || strings.Contains(p, `\`) || strings.HasPrefix(p, "/") {
+	if p == "" || strings.ContainsAny(p, `\:`) || strings.HasPrefix(p, "/") {
 		return "", false
 	}
 	clean := path.Clean(p)
