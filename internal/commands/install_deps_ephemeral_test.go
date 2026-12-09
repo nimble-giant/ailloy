@@ -138,3 +138,60 @@ func TestResolveDepsEphemeral_MultiPackageIngotDep(t *testing.T) {
 		t.Fatalf("ingot sources = %v", names)
 	}
 }
+
+// An unparseable ingot manifest must fail ephemeral resolution rather than
+// reach {{ingot}} rendering as a valid source.
+func TestResolveDepsEphemeral_RejectsUnparseableIngotManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest string
+		dir      string
+	}{
+		{"root", "apiVersion: v1\nkind: ingot\nname: [unclosed\n  :::\n", "."},
+		{"multi-package", "kind: ingot\nname: broken\n\tversion: 1.0.0\n", "ingots/broken"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			dir := filepath.Join(repo, filepath.FromSlash(tc.dir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", dir, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "ingot.yaml"), []byte(tc.manifest), 0o644); err != nil {
+				t.Fatalf("write ingot.yaml: %v", err)
+			}
+			m := &mold.Mold{Dependencies: []mold.Dependency{{Ingot: repo, Version: "1.0.0"}}}
+
+			r, err := ResolveDepsEphemeral(m, true)
+			if err == nil {
+				t.Fatalf("expected error, got %d ingot source(s)", len(r.IngotSources()))
+			}
+			if !strings.Contains(err.Error(), "parsing ingot manifest") {
+				t.Fatalf("parse failure not surfaced: %v", err)
+			}
+		})
+	}
+}
+
+// Ingot manifests that omit kind/apiVersion still resolve for the on-disk
+// {{ingot}} resolver, so ephemeral resolution must accept them too —
+// parseability, not manifest completeness, gates this path.
+func TestResolveDepsEphemeral_AcceptsIngotManifestWithoutKind(t *testing.T) {
+	repo := t.TempDir()
+	manifest := "name: pr-format\nversion: 1.0.0\nfiles: [header.md]\n"
+	if err := os.WriteFile(filepath.Join(repo, "ingot.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write ingot.yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "header.md"), []byte("# Header\n"), 0o644); err != nil {
+		t.Fatalf("write header.md: %v", err)
+	}
+	m := &mold.Mold{Dependencies: []mold.Dependency{{Ingot: repo, Version: "1.0.0"}}}
+
+	r, err := ResolveDepsEphemeral(m, true)
+	if err != nil {
+		t.Fatalf("ResolveDepsEphemeral: %v", err)
+	}
+	srcs := r.IngotSources()
+	if len(srcs) != 1 || srcs[0].Name != "pr-format" {
+		t.Fatalf("ingot sources = %+v", srcs)
+	}
+}
