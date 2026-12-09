@@ -2,8 +2,7 @@
 // fetch a rendered mold without installing the ailloy CLI.
 //
 // The package owns the HTTP surface only: request parsing, bearer-token auth,
-// format negotiation and response encoding (tar.gz, zip, NDJSON,
-// multipart/mixed, JSON). Resolving and rendering a mold is delegated to a
+// format negotiation and response encoding (tar.gz or JSON). Resolving and rendering a mold is delegated to a
 // Renderer, which the `ailloy serve` command wires to the real ephemeral
 // render pipeline. Nothing here touches the server's filesystem.
 package server
@@ -39,8 +38,8 @@ type CastRequest struct {
 	Targets []string `json:"targets,omitempty"`
 	// WithWorkflows includes .github/ workflow blanks (off by default, like cast).
 	WithWorkflows bool `json:"with_workflows,omitempty"`
-	// Format selects the response encoding: tar (default), zip, ndjson,
-	// multipart or json. Overrides the Accept header when set.
+	// Format selects the response encoding: tar (tar.gz, the default) or
+	// json. Overrides the Accept header when set.
 	Format string `json:"format,omitempty"`
 }
 
@@ -190,6 +189,13 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := s.cfg.Renderer.Render(r.Context(), req)
+	if cerr := r.Context().Err(); cerr != nil {
+		// The client went away (or the server is shutting down) while we
+		// rendered. Nobody is listening for a response; the renderer has
+		// already stopped work and released its git processes.
+		s.cfg.Logger.Printf("cast %s: abandoned: %v", req.Mold, cerr)
+		return
+	}
 	if err != nil {
 		status := http.StatusInternalServerError
 		var he *Error

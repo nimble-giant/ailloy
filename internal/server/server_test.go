@@ -2,8 +2,6 @@ package server
 
 import (
 	"archive/tar"
-	"archive/zip"
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -12,8 +10,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -190,106 +186,21 @@ func TestCast_DefaultsToGzipTarball(t *testing.T) {
 	}
 }
 
-func TestCast_Zip(t *testing.T) {
+func TestCast_DroppedFormatsAreRejected(t *testing.T) {
+	// Only tar.gz and JSON are served. Asking for another format by name is
+	// a 400; an Accept header naming one falls back to the tar.gz default.
 	ts := newTestServer(t, &fakeRenderer{result: cannedResult()}, Config{Public: true})
-	resp := postCast(t, ts, `{"mold":"github.com/acme/molds","format":"zip"}`, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d: %s", resp.StatusCode, readAll(t, resp.Body))
-	}
-	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
-		t.Fatalf("Content-Type = %q", ct)
-	}
-	data := readAll(t, resp.Body)
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, f := range zr.File {
-		rc, err := f.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		got[f.Name] = string(readAll(t, rc))
-		_ = rc.Close()
-		if f.Name == "CLAUDE.md" && f.Comment != "strategy=append" {
-			t.Fatalf("CLAUDE.md comment = %q", f.Comment)
+	for _, f := range []string{"zip", "ndjson", "jsonl", "multipart"} {
+		resp := postCast(t, ts, `{"mold":"github.com/acme/molds","format":"`+f+`"}`, nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("format %s: status = %d, want 400", f, resp.StatusCode)
 		}
 	}
-	if got[".claude/commands/hello.md"] != "# Hello acme\n" || len(got) != 3 {
-		t.Fatalf("zip contents = %v", got)
-	}
-}
-
-func TestCast_NDJSONStreamsOneFilePerLine(t *testing.T) {
-	ts := newTestServer(t, &fakeRenderer{result: cannedResult()}, Config{Public: true})
-	resp := postCast(t, ts, `{"mold":"github.com/acme/molds"}`, map[string]string{"Accept": "application/x-ndjson"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d: %s", resp.StatusCode, readAll(t, resp.Body))
-	}
-	if ct := resp.Header.Get("Content-Type"); ct != "application/x-ndjson" {
-		t.Fatalf("Content-Type = %q", ct)
-	}
-	var events []map[string]any
-	sc := bufio.NewScanner(resp.Body)
-	for sc.Scan() {
-		var ev map[string]any
-		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
-			t.Fatalf("line %q: %v", sc.Text(), err)
+	for _, accept := range []string{"application/zip", "application/x-ndjson", "multipart/mixed"} {
+		resp := postCast(t, ts, `{"mold":"github.com/acme/molds"}`, map[string]string{"Accept": accept})
+		if ct := resp.Header.Get("Content-Type"); resp.StatusCode != http.StatusOK || ct != "application/gzip" {
+			t.Errorf("Accept %s: status %d, Content-Type %q; want 200 application/gzip", accept, resp.StatusCode, ct)
 		}
-		events = append(events, ev)
-	}
-	// mold header, 3 files, done trailer
-	if len(events) != 5 {
-		t.Fatalf("got %d events: %v", len(events), events)
-	}
-	if events[0]["type"] != "mold" || events[0]["name"] != "demo" {
-		t.Fatalf("first event = %v", events[0])
-	}
-	if events[1]["type"] != "file" || events[1]["path"] != ".claude/commands/hello.md" || events[1]["content"] != "# Hello acme\n" {
-		t.Fatalf("file event = %v", events[1])
-	}
-	if events[2]["strategy"] != "append" {
-		t.Fatalf("strategy not carried: %v", events[2])
-	}
-	if events[3]["encoding"] != "base64" {
-		t.Fatalf("binary file not base64-encoded: %v", events[3])
-	}
-	if raw, _ := base64.StdEncoding.DecodeString(events[3]["content"].(string)); !bytes.Equal(raw, []byte{0xff, 0x00, 0xfe}) {
-		t.Fatalf("binary round-trip failed: %v", raw)
-	}
-	if events[4]["type"] != "done" || events[4]["files"] != float64(3) {
-		t.Fatalf("trailer = %v", events[4])
-	}
-}
-
-func TestCast_MultipartMixed(t *testing.T) {
-	ts := newTestServer(t, &fakeRenderer{result: cannedResult()}, Config{Public: true})
-	resp := postCast(t, ts, `{"mold":"github.com/acme/molds","format":"multipart"}`, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d: %s", resp.StatusCode, readAll(t, resp.Body))
-	}
-	mt, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || mt != "multipart/mixed" {
-		t.Fatalf("Content-Type = %q (%v)", resp.Header.Get("Content-Type"), err)
-	}
-	mr := multipart.NewReader(resp.Body, params["boundary"])
-	var names []string
-	for {
-		p, err := mr.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, p.Header.Get("X-Ailloy-Path"))
-		if p.FileName() == "CLAUDE.md" && p.Header.Get("X-Ailloy-Strategy") != "append" {
-			t.Fatalf("strategy header missing on part: %v", p.Header)
-		}
-	}
-	if strings.Join(names, ",") != ".claude/commands/hello.md,CLAUDE.md,bin/blob" {
-		t.Fatalf("parts = %v", names)
 	}
 }
 
@@ -303,15 +214,34 @@ func TestCast_JSONListsFiles(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Mold["name"] != "demo" || len(body.Files) != 3 {
+	if body.Mold["name"] != "demo" || body.Mold["version"] != "v1.2.3" || body.Mold["commit"] != "abc123" || len(body.Files) != 3 {
 		t.Fatalf("body = %+v", body)
+	}
+	if body.Files[1]["strategy"] != "append" {
+		t.Errorf("strategy = %v, want append", body.Files[1]["strategy"])
+	}
+	// Non-UTF-8 content is base64-encoded and says so.
+	bin := body.Files[2]
+	if bin["encoding"] != "base64" {
+		t.Fatalf("binary file encoding = %v", bin["encoding"])
+	}
+	if raw, _ := base64.StdEncoding.DecodeString(bin["content"].(string)); !bytes.Equal(raw, []byte{0xff, 0x00, 0xfe}) {
+		t.Fatalf("binary file content = %v", raw)
+	}
+}
+
+func TestCast_AcceptJSON(t *testing.T) {
+	ts := newTestServer(t, &fakeRenderer{result: cannedResult()}, Config{Public: true})
+	resp := postCast(t, ts, `{"mold":"github.com/acme/molds"}`, map[string]string{"Accept": "application/json"})
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
 	}
 }
 
 func TestCast_GETQueryParams(t *testing.T) {
 	fr := &fakeRenderer{result: cannedResult()}
 	ts := newTestServer(t, fr, Config{Public: true})
-	resp, err := http.Get(ts.URL + "/v1/cast?mold=github.com/acme/molds@v1&set=project.organization=acme&set=x=y&target=claude,codex&target=opencode&with_workflows=true&format=zip")
+	resp, err := http.Get(ts.URL + "/v1/cast?mold=github.com/acme/molds@v1&set=project.organization=acme&set=x=y&target=claude,codex&target=opencode&with_workflows=true&format=json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +249,7 @@ func TestCast_GETQueryParams(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d: %s", resp.StatusCode, readAll(t, resp.Body))
 	}
-	if resp.Header.Get("Content-Type") != "application/zip" {
+	if resp.Header.Get("Content-Type") != "application/json" {
 		t.Fatalf("Content-Type = %q", resp.Header.Get("Content-Type"))
 	}
 	if fr.got.Mold != "github.com/acme/molds@v1" || !fr.got.WithWorkflows {
@@ -443,6 +373,53 @@ func TestCast_ConcurrencyLimit(t *testing.T) {
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("first request status = %d", code)
 	}
+}
+
+func TestCast_ClientDisconnectCancelsRenderAndFreesSlot(t *testing.T) {
+	cr := &ctxRenderer{started: make(chan struct{}, 1), stopped: make(chan error, 1)}
+	ts := newTestServer(t, cr, Config{Public: true, MaxConcurrent: 1})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/cast", strings.NewReader(`{"mold":"github.com/a/b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	errc := make(chan error, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		errc <- err
+	}()
+	<-cr.started
+	cancel() // the client hangs up mid-render
+	if err := <-cr.stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("renderer saw %v, want context.Canceled", err)
+	}
+	<-errc
+
+	// The slot is free again: with MaxConcurrent 1 the next cast is served.
+	cr.instant = true
+	resp := postCast(t, ts, `{"mold":"github.com/a/b"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status after disconnect = %d, want 200", resp.StatusCode)
+	}
+}
+
+// ctxRenderer blocks until its request context ends, unless instant.
+type ctxRenderer struct {
+	started chan struct{}
+	stopped chan error
+	instant bool
+}
+
+func (c *ctxRenderer) Render(ctx context.Context, _ CastRequest) (*CastResult, error) {
+	if c.instant {
+		return cannedResult(), nil
+	}
+	c.started <- struct{}{}
+	<-ctx.Done()
+	c.stopped <- ctx.Err()
+	return nil, ctx.Err()
 }
 
 type blockingRenderer struct {

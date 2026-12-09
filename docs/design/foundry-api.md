@@ -12,7 +12,7 @@ An optional, self-hostable HTTP API that wraps the cast pipeline:
 
 - A client sends a mold reference plus flux overrides and gets the rendered cast back, with nothing installed but `curl`.
 - The host chooses public (open, usually limited to some foundries) or private (bearer tokens; the server's own git credentials reach private foundries).
-- Output is an archive (tar.gz or zip) or a sequence of individual files.
+- Output is a tar.gz to unpack into a project, or JSON for programs.
 - Agent targets (PR #275) become a first-class request field once that work lands.
 
 Non-goals for this cut: a hosted multi-tenant service, user accounts, a web UI, server-side merge into a client's existing files, caching rendered output.
@@ -36,7 +36,7 @@ client ── HTTP ──▶ internal/server  (auth, parsing, formats)
 
 ### Why render, not smelt
 
-`smelt` packages a mold's **source** (templates, `flux.yaml`, ingots) for distribution. A client without the CLI cannot do anything with that, since rendering is the part it lacks. So the API returns the **rendered cast**, the same files `ailloy cast` would write, packed as tar.gz or zip with the same archive conventions smelt uses. Serving smelt's source tarball over HTTP (`GET /v1/smelt`) is a cheap follow-up for hosts that want to act as a mold mirror, but it is not what "no CLI" users need.
+`smelt` packages a mold's **source** (templates, `flux.yaml`, ingots) for distribution. A client without the CLI cannot do anything with that, since rendering is the part it lacks. So the API returns the **rendered cast**, the same files `ailloy cast` would write, packed as a tar.gz with the same archive conventions smelt uses. Serving smelt's source tarball over HTTP (`GET /v1/smelt`) is a cheap follow-up for hosts that want to act as a mold mirror, but it is not what "no CLI" users need.
 
 ## API
 
@@ -46,27 +46,28 @@ client ── HTTP ──▶ internal/server  (auth, parsing, formats)
 
 Request fields map one-to-one onto `ailloy cast` flags, so a mold's docs work for both. Flux precedence matches cast: ore defaults < `flux.yaml` < `mold.yaml` defaults < `values` (like one `-f` file) < `set` < `targets`.
 
-## Returning a sequence of files
+## Output formats
 
-Yes, this is possible, and the first cut ships two ways to do it alongside the archives:
+Two formats cover the use cases:
 
 | Format | Why |
 | --- | --- |
-| `ndjson` | One JSON object per line: `mold` header, one `file` event per file, `done` trailer. Trivial to consume from any language, line by line. The trailer tells a client the stream was not cut short. Binary content is base64. |
-| `multipart` | `multipart/mixed`, one part per file. Standard MIME, readable by stdlib parsers in Go, Python and Node. `X-Ailloy-Path` carries the full destination (parsers reduce `filename` to a base name). |
-| `json` | A single document with all files, for clients that want one parse. |
+| `tar` (tar.gz) | `curl … \| tar xz` drops the cast into a project. The default. |
+| `json` | One document with every file (path, strategy, content; base64 for binary) and the mold's provenance, for programs and editor integrations. |
 
-Today the server renders the whole cast before writing the first byte. That keeps failures honest: a template error is a `422` with a JSON body, not a half-written archive with a `200`. Molds are small (tens of files), so the latency cost is negligible. If molds grow large, NDJSON can move to true incremental rendering by emitting each file as it renders and an `{"type":"error"}` event in place of `done` on failure; the wire format already allows for it.
+The first cut also offered zip, NDJSON and multipart/mixed. They were dropped in review: each is surface to keep in step with cast, and no consumer needed one that tar.gz or JSON doesn't serve. Adding one back is a small change in `internal/server/formats.go` if a consumer turns up.
+
+The server renders the whole cast before writing the first byte. That keeps failures honest: a template error is a `422` with a JSON body, not a half-written archive with a `200`. Molds are small (tens of files), so the latency cost is negligible.
 
 ## Merge and append strategies
 
-`merge` (JSON/YAML deep-merge) and `append` (sentinel block in markdown) operate on the client's existing file, which the server never sees. The server returns the rendered fragment and reports the strategy in every format (NDJSON/JSON field, multipart header, tar PAX record `AILLOY.strategy`, zip entry comment). Plain `tar xz` therefore replaces those files. A future thin client (a shell script or a tiny npm/pip package) can apply them with the same semantics as `pkg/merge`.
+`merge` (JSON/YAML deep-merge) and `append` (sentinel block in markdown) operate on the client's existing file, which the server never sees. The server returns the rendered fragment and reports the strategy in both formats (JSON field, tar PAX record `AILLOY.strategy`). Plain `tar xz` therefore replaces those files. A future thin client (a shell script or a tiny npm/pip package) can apply them with the same semantics as `pkg/merge`.
 
 ## Auth and exposure
 
 - Bearer tokens from `--token-file` and `AILLOY_SERVE_TOKENS`, compared as SHA-256 digests in constant time.
 - The server refuses to start without tokens unless `--public` is passed; both together is an error.
-- Private foundries use the server's own git credentials. Token holders can read any mold those credentials reach, so `--allow-source` should name the intended orgs or repos.
+- Private foundries use the server's own git credentials. Token holders can read any mold those credentials reach, and the server can reach internal git hosts on its network, so it refuses to start without a source policy: `--allow-source` naming the intended orgs or repos, or an explicit `--allow-any-source`.
 - `--allow-source` gates the requested mold, not its declared dependencies: an allowed mold may pull ores and ingots from other foundries the server can reach. Molds under an allowed prefix are trusted to that extent.
 - TLS is left to the reverse proxy or platform in front of the server.
 
@@ -82,7 +83,11 @@ A cast request must never read the server's own files:
 4. Persisted flux (`~/.ailloy/flux/`) and `ailloy.lock` are not consulted, and the process runs in a fresh temp directory so cwd-relative lookups find nothing.
 5. Every output path is checked again at the HTTP layer; absolute paths or `..` escapes are a `422`.
 
-Resource limits: 1 MiB request bodies, `--max-concurrent` in-flight casts (`503` + `Retry-After` beyond that), and read/write timeouts on the HTTP server.
+Resource limits: 1 MiB request bodies, `--max-concurrent` in-flight casts (`503` + `Retry-After` beyond that), and read/write timeouts on the HTTP server. A cast whose client disconnects stops at the next stage: the request context reaches the foundry resolver (`foundry.WithContext`), which kills running git commands and gives up waiting on the cache lock, so an abandoned request doesn't hold its slot through a clone and render.
+
+## Shared foundry cache
+
+The server and the CLI share `~/.ailloy/cache/`, and before this was hardened six concurrent cold-cache requests for one mold gave five failures from cloning into the same directory. Every cache write for a repo now runs under a per-repo lock: an in-process lock plus an OS file lock on `<cache>/<host>/<owner>/<repo>/.lock` (`flock` on Unix, `LockFileEx` on Windows), so a CLI cast on the same host waits too and a crashed process never leaves a stale lock. Bare clones and version snapshots are built in a `.tmp-*` sibling directory and renamed into place, so a reader never sees a half-written one.
 
 ## Agent targets (#275)
 
