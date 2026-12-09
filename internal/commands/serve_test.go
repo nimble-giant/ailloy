@@ -163,13 +163,43 @@ func TestServeRenderer_EnforcesAllowedSources(t *testing.T) {
 	}
 }
 
+func TestServeRenderer_EmptyAllowlistRefusesRemoteRefs(t *testing.T) {
+	// Defense in depth behind checkServeSources: a renderer built without an
+	// allowlist or allowAnySource admits nothing.
+	r := &serveRenderer{logger: log.New(io.Discard, "", 0)}
+	_, err := r.Render(context.Background(), server.CastRequest{Mold: "github.com/acme/molds"})
+	var he *server.Error
+	if !errors.As(err, &he) || he.Status != http.StatusForbidden {
+		t.Fatalf("err = %v, want 403", err)
+	}
+}
+
+func TestCheckServeSources(t *testing.T) {
+	if _, err := checkServeSources(nil, false); err == nil || !strings.Contains(err.Error(), "--allow-source") {
+		t.Errorf("no policy: err = %v, want a refusal naming --allow-source", err)
+	}
+	if _, err := checkServeSources([]string{"  "}, false); err == nil {
+		t.Error("blank --allow-source should not count as a policy")
+	}
+	if _, err := checkServeSources([]string{"github.com/acme"}, true); err == nil {
+		t.Error("--allow-source with --allow-any-source should be refused")
+	}
+	got, err := checkServeSources([]string{" github.com/acme ", ""}, false)
+	if err != nil || len(got) != 1 || got[0] != "github.com/acme" {
+		t.Errorf("allowlist = %v, %v; want [github.com/acme]", got, err)
+	}
+	if got, err := checkServeSources(nil, true); err != nil || len(got) != 0 {
+		t.Errorf("allow any = %v, %v; want [], nil", got, err)
+	}
+}
+
 func TestSourceAllowed(t *testing.T) {
 	cases := []struct {
 		ref      string
 		patterns []string
 		want     bool
 	}{
-		{"github.com/acme/molds", nil, true},
+		{"github.com/acme/molds", nil, false},
 		{"github.com/acme/molds", []string{"github.com/acme"}, true},
 		{"https://github.com/acme/molds@v1.2.0", []string{"github.com/acme"}, true},
 		{"git@github.com:acme/molds.git", []string{"github.com/acme/molds"}, true},
@@ -305,5 +335,15 @@ func TestServeRenderer_ResolvesIngotDependencies(t *testing.T) {
 	}
 	if _, err := os.Stat(".ailloy"); !os.IsNotExist(err) {
 		t.Fatal("serve must not install ingot deps into .ailloy/")
+	}
+}
+
+func TestServeRenderer_StopsOnCancelledContext(t *testing.T) {
+	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := r.Render(ctx, server.CastRequest{Mold: writeServeTestMold(t)})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

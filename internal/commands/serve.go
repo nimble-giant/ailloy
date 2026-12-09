@@ -21,8 +21,7 @@ var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Serve casts over HTTP so clients don't need the ailloy CLI",
 	Long: `Run the ailloy foundry API: an HTTP server that resolves a mold from a
-foundry, renders it just in time, and returns the cast as a tar.gz, a zip,
-an NDJSON stream, multipart/mixed parts, or JSON.
+foundry, renders it just in time, and returns the cast as a tar.gz or JSON.
 
   curl -H "Authorization: Bearer $TOKEN" \
     "https://ailloy.example.com/v1/cast?mold=github.com/acme/molds&set=project.organization=acme" \
@@ -33,8 +32,11 @@ Auth is required unless --public is passed. Tokens come from --token-file
 variable (comma-separated). Private foundries are fetched with the server's
 own git credentials, so only token holders can read them through the API.
 
-Only remote foundry references are accepted. Use --allow-source to limit
-which foundries may be cast (e.g. --allow-source github.com/acme).`,
+Only remote foundry references are accepted, and the server refuses to
+start until you say which ones: pass --allow-source (repeatable, e.g.
+--allow-source github.com/acme) to name the foundries it may fetch, or
+--allow-any-source to let it fetch from any git host its credentials and
+network can reach, internal hosts included.`,
 	Args: cobra.NoArgs,
 	RunE: runServe,
 }
@@ -44,6 +46,7 @@ var (
 	serveTokenFile     string
 	servePublic        bool
 	serveAllowSources  []string
+	serveAllowAny      bool
 	serveMaxConcurrent int
 	serveWorkdir       string
 )
@@ -54,12 +57,17 @@ func init() {
 	serveCmd.Flags().StringVar(&serveAddr, "addr", "127.0.0.1:8080", "address to listen on (use :8080 to listen on all interfaces)")
 	serveCmd.Flags().StringVar(&serveTokenFile, "token-file", "", "file of accepted bearer tokens, one per line")
 	serveCmd.Flags().BoolVar(&servePublic, "public", false, "serve casts without authentication")
-	serveCmd.Flags().StringArrayVar(&serveAllowSources, "allow-source", nil, "only cast molds under this host/owner[/repo] prefix (repeatable)")
+	serveCmd.Flags().StringArrayVar(&serveAllowSources, "allow-source", nil, "only cast molds under this host/owner[/repo] prefix (repeatable; this or --allow-any-source is required)")
+	serveCmd.Flags().BoolVar(&serveAllowAny, "allow-any-source", false, "cast molds from any git host the server can reach (instead of --allow-source)")
 	serveCmd.Flags().IntVar(&serveMaxConcurrent, "max-concurrent", 8, "maximum casts rendered at once; extra requests get 503")
 	serveCmd.Flags().StringVar(&serveWorkdir, "workdir", "", "working directory for the server process (default: a fresh temp dir)")
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
+	allowSources, err := checkServeSources(serveAllowSources, serveAllowAny)
+	if err != nil {
+		return err
+	}
 	tokens, err := loadServeTokens(serveTokenFile, os.Getenv("AILLOY_SERVE_TOKENS"))
 	if err != nil {
 		return err
@@ -83,7 +91,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 
 	logger := log.New(cmd.ErrOrStderr(), "ailloy serve: ", log.LstdFlags)
 	handler, err := server.New(server.Config{
-		Renderer:      &serveRenderer{allowSources: serveAllowSources, logger: logger},
+		Renderer:      &serveRenderer{allowSources: allowSources, allowAnySource: serveAllowAny, logger: logger},
 		Tokens:        tokens,
 		Public:        servePublic,
 		MaxConcurrent: serveMaxConcurrent,
@@ -112,7 +120,11 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	if servePublic {
 		mode = "PUBLIC, no auth"
 	}
-	logger.Printf("listening on %s (%s)", serveAddr, mode)
+	sources := "sources: " + strings.Join(allowSources, ", ")
+	if serveAllowAny {
+		sources = "sources: ANY"
+	}
+	logger.Printf("listening on %s (%s; %s)", serveAddr, mode, sources)
 
 	select {
 	case err := <-errCh:
@@ -125,6 +137,26 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// checkServeSources enforces that the operator chose a source policy: a
+// non-empty allowlist or an explicit --allow-any-source, never both and never
+// neither. Without this, a default server would fetch from any host its git
+// credentials and network can reach, including internal ones.
+func checkServeSources(patterns []string, allowAny bool) ([]string, error) {
+	var cleaned []string
+	for _, p := range patterns {
+		if p = strings.TrimSpace(p); p != "" {
+			cleaned = append(cleaned, p)
+		}
+	}
+	switch {
+	case allowAny && len(cleaned) > 0:
+		return nil, errors.New("--allow-source and --allow-any-source are mutually exclusive; drop one")
+	case !allowAny && len(cleaned) == 0:
+		return nil, errors.New("refusing to start without a source policy: pass --allow-source <host/owner[/repo]> (repeatable) to name the foundries this server may cast, or --allow-any-source to allow any git host it can reach")
+	}
+	return cleaned, nil
 }
 
 // loadServeTokens reads bearer tokens from a file (one per line, blank lines

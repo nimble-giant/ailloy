@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 
@@ -83,12 +84,21 @@ func (r *EphemeralOreResolver) OreSources() []mold.OreSource {
 // the parent mold itself was resolved from a remote source, local-path deps
 // are refused to prevent exfiltration via the forge/temper preview path.
 func ResolveDepsEphemeral(manifest *mold.Mold, allowLocalDeps bool) (*EphemeralOreResolver, error) {
+	return ResolveDepsEphemeralContext(context.Background(), manifest, allowLocalDeps)
+}
+
+// ResolveDepsEphemeralContext is ResolveDepsEphemeral with a context: it
+// stops between dependencies and cancels in-flight fetches once ctx is done.
+func ResolveDepsEphemeralContext(ctx context.Context, manifest *mold.Mold, allowLocalDeps bool) (*EphemeralOreResolver, error) {
 	r := &EphemeralOreResolver{defaults: map[string]any{}}
 	if manifest == nil || len(manifest.Dependencies) == 0 {
 		return r, nil
 	}
 
 	for _, d := range manifest.Dependencies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		kind, kerr := d.Kind()
 		if kerr != nil {
 			return nil, fmt.Errorf("invalid dependency: %w", kerr)
@@ -100,7 +110,7 @@ func ResolveDepsEphemeral(manifest *mold.Mold, allowLocalDeps bool) (*EphemeralO
 		}
 
 		// Resolve into the foundry cache (or stat a local dir). Never copies.
-		fsys, _, _, _, _, err := resolveDepFS(ref, d.Version, false)
+		fsys, _, _, _, _, err := resolveDepFSContext(ctx, ref, d.Version, false)
 		if err != nil {
 			return nil, fmt.Errorf("resolving %s %s: %w", kind, ref, err)
 		}

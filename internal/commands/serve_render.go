@@ -25,19 +25,27 @@ import (
 //   - ingots resolve from the requested mold's tree and its declared ingot
 //     deps only, never from the server's cwd, .ailloy/ or ~/.ailloy/;
 //   - persisted flux files and ailloy.lock are not consulted;
-//   - nothing is written to disk except the shared foundry cache.
+//   - nothing is written to disk except the shared foundry cache;
+//   - a cancelled request (client gone, server shutting down) stops at the
+//     next stage and kills any git command it is running.
 type serveRenderer struct {
 	// allowSources restricts which foundries may be cast (host/owner[/repo]
-	// prefixes). Empty means any remote reference.
+	// prefixes). Empty refuses every remote reference unless allowAnySource
+	// is set: an open source policy has to be asked for.
 	allowSources []string
+	// allowAnySource admits any remote reference (--allow-any-source).
+	allowAnySource bool
 	// allowLocal accepts local mold paths. Tests only; never set by the CLI.
 	allowLocal bool
 	logger     *log.Logger
 }
 
-func (r *serveRenderer) Render(_ context.Context, req server.CastRequest) (*server.CastResult, error) {
-	reader, res, remote, err := r.open(req.Mold)
+func (r *serveRenderer) Render(ctx context.Context, req server.CastRequest) (*server.CastResult, error) {
+	reader, res, remote, err := r.open(ctx, req.Mold)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -54,8 +62,11 @@ func (r *serveRenderer) Render(_ context.Context, req server.CastRequest) (*serv
 
 	// Ore deps resolve into the foundry cache only. Local-path deps are
 	// refused for remote molds, exactly as in forge.
-	oreResolver, err := ResolveDepsEphemeral(manifest, !remote)
+	oreResolver, err := ResolveDepsEphemeralContext(ctx, manifest, !remote)
 	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		return nil, server.Errorf(http.StatusBadGateway, "resolving mold dependencies: %v", err)
 	}
 
@@ -93,6 +104,9 @@ func (r *serveRenderer) Render(_ context.Context, req server.CastRequest) (*serv
 	}
 
 	for _, rf := range resolved {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !req.WithWorkflows && strings.HasPrefix(rf.DestPath, ".github/") {
 			continue
 		}
@@ -122,7 +136,7 @@ func (r *serveRenderer) Render(_ context.Context, req server.CastRequest) (*serv
 
 // open resolves the requested reference to a mold reader. remote reports
 // whether the mold came from a foundry.
-func (r *serveRenderer) open(ref string) (*blanks.MoldReader, *server.CastResult, bool, error) {
+func (r *serveRenderer) open(ctx context.Context, ref string) (*blanks.MoldReader, *server.CastResult, bool, error) {
 	res := &server.CastResult{}
 	if !foundry.IsRemoteReference(ref) {
 		if !r.allowLocal {
@@ -139,12 +153,15 @@ func (r *serveRenderer) open(ref string) (*blanks.MoldReader, *server.CastResult
 	if err != nil {
 		return nil, nil, true, server.Errorf(http.StatusBadRequest, "%v", err)
 	}
-	if !ok {
+	if !ok && !r.allowAnySource {
 		return nil, nil, true, server.Errorf(http.StatusForbidden, "mold source %q is not allowed on this server", ref)
 	}
 
-	fsys, meta, err := foundry.ResolveWithMetadata(ref, foundry.WithLogger(r.logger))
+	fsys, meta, err := foundry.ResolveWithMetadata(ref, foundry.WithLogger(r.logger), foundry.WithContext(ctx))
 	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, nil, true, cerr
+		}
 		return nil, nil, true, server.Errorf(http.StatusBadGateway, "resolving %s: %v", ref, err)
 	}
 	res.Version = meta.Resolved.Tag
@@ -185,11 +202,9 @@ func layerServeFlux(reader *blanks.MoldReader, manifest *mold.Mold, ores *Epheme
 // sourceAllowed reports whether a remote reference matches one of the
 // allowed host/owner[/repo[/subpath]] prefixes. Matching is case-insensitive
 // and on whole path segments, so "github.com/acme" does not admit
-// "github.com/acme-evil". An empty pattern list allows everything.
+// "github.com/acme-evil". An empty pattern list allows nothing; callers
+// that mean "any source" say so separately.
 func sourceAllowed(ref string, patterns []string) (bool, error) {
-	if len(patterns) == 0 {
-		return true, nil
-	}
 	parsed, err := foundry.ParseReference(ref)
 	if err != nil {
 		return false, err
