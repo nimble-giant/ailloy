@@ -95,7 +95,7 @@ Errors are JSON: `{"error": "..."}`.
 | `403` | `mold` is outside `--allow-source`. |
 | `422` | The mold failed to render (template error, missing ingot, `requires.ailloy` unmet). |
 | `500` | Unexpected server failure. The body says only `internal error`; details are in the server log. |
-| `502` | The foundry or a dependency could not be resolved. |
+| `502` | The foundry or a dependency could not be resolved. The reason is kept; server paths and fetched URLs are shown as `<path>` and `<url>`. |
 | `503` | `--max-concurrent` casts already running. |
 
 If the client disconnects mid-cast, the server stops the cast at the next step, kills any git command it is running, and frees the slot.
