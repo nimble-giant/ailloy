@@ -1,6 +1,7 @@
 package foundry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -26,6 +27,22 @@ func DefaultGitRunner() GitRunner {
 	return func(args ...string) ([]byte, error) {
 		cmd := exec.Command("git", args...) //#nosec G204 -- args are constructed internally, not user-supplied
 		return cmd.CombinedOutput()
+	}
+}
+
+// ContextGitRunner returns a GitRunner that shells out to git and kills the
+// command when ctx is done, so an abandoned request stops its clone or fetch.
+func ContextGitRunner(ctx context.Context) GitRunner {
+	return func(args ...string) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cmd := exec.CommandContext(ctx, "git", args...) //#nosec G204 -- args are constructed internally, not user-supplied
+		out, err := cmd.CombinedOutput()
+		if cerr := ctx.Err(); cerr != nil {
+			return out, cerr
+		}
+		return out, err
 	}
 }
 

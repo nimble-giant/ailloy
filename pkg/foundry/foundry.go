@@ -1,6 +1,7 @@
 package foundry
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
@@ -80,6 +81,9 @@ type resolveConfig struct {
 	// fetches are served from the local cache; the cast fails if the cache is
 	// cold. Enabled by --offline on the cast command.
 	offline bool
+	// ctx, when set, cancels git commands and cache-lock waits. Set by
+	// WithContext; nil means run to completion.
+	ctx context.Context
 }
 
 // applyResolveDefaults sets the default lockPath. Exposed for tests.
@@ -119,6 +123,28 @@ func WithOffline() ResolveOption {
 	}
 }
 
+// WithContext makes resolution stop when ctx is done: running git commands
+// are killed and waits on the foundry cache lock give up. Used by
+// `ailloy serve` so a disconnected client frees its slot.
+func WithContext(ctx context.Context) ResolveOption {
+	return func(c *resolveConfig) {
+		c.ctx = ctx
+	}
+}
+
+// gitRunnerFor returns the default git runner, bound to the context from
+// opts when one is set.
+func gitRunnerFor(opts []ResolveOption) GitRunner {
+	var cfg resolveConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	if cfg.ctx != nil {
+		return ContextGitRunner(cfg.ctx)
+	}
+	return DefaultGitRunner()
+}
+
 // shouldUseLock returns true when a lock file exists at the configured path.
 // Lock reads/writes are gated on file presence — opt-in via `ailloy quench`.
 func shouldUseLock(path string) bool {
@@ -147,7 +173,7 @@ func ResolveWithRoot(rawRef string, opts ...ResolveOption) (fs.FS, string, error
 	if err != nil {
 		return nil, "", fmt.Errorf("parsing reference: %w", err)
 	}
-	git := DefaultGitRunner()
+	git := gitRunnerFor(opts)
 	return ResolveWith(ref, git, opts...)
 }
 
@@ -175,7 +201,7 @@ func ResolveWithMetadata(rawRef string, opts ...ResolveOption) (fs.FS, *ResolveR
 	if err != nil {
 		return nil, nil, fmt.Errorf("parsing reference: %w", err)
 	}
-	git := DefaultGitRunner()
+	git := gitRunnerFor(opts)
 	fsys, result, err := resolveWithMeta(ref, git, opts...)
 	if err != nil {
 		return nil, nil, err
@@ -189,7 +215,7 @@ func ResolveWithMetadata(rawRef string, opts ...ResolveOption) (fs.FS, *ResolveR
 // re-run classifyVersion and could misclassify a monorepo-prefixed tag name
 // such as `launch-v0.7.1` as a branch.
 func ResolveReferenceWithMetadata(ref *Reference, opts ...ResolveOption) (fs.FS, *ResolveResult, error) {
-	git := DefaultGitRunner()
+	git := gitRunnerFor(opts)
 	fsys, result, err := resolveWithMeta(ref, git, opts...)
 	if err != nil {
 		return nil, nil, err
@@ -234,6 +260,7 @@ func resolveWithMeta(ref *Reference, git GitRunner, opts ...ResolveOption) (fs.F
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating fetcher: %w", err)
 	}
+	fetcher.ctx = cfg.ctx
 
 	if resolved == nil {
 		// Rank candidate tags by the dependency mold's declared mold.yaml
