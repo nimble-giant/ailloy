@@ -2,7 +2,6 @@ package commands
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -27,7 +26,7 @@ func TestQuench_PinsOresAndIngots(t *testing.T) {
 			{Name: "or", Source: "g/or-source", Version: "1.0.0", Commit: "ghi", InstalledAt: time.Now().UTC(), Alias: "aliased", Dependents: []string{"g/m"}},
 		},
 	}
-	if err := foundry.WriteInstalledManifest(filepath.Join(projectStateDir(), "installed.yaml"), manifest); err != nil {
+	if err := foundry.WriteInstalledManifest(projectManifestPath(), manifest); err != nil {
 		t.Fatal(err)
 	}
 

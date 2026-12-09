@@ -5,21 +5,50 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// Project bookkeeping lives in the project's state dir under
-// ~/.ailloy/projects/, never in the project tree.
+// Given the default layout, Then the record files — the installed manifest
+// and the lock — resolve inside the project, where they can be committed,
+// while rebuildable state resolves out of the tree.
 func TestProjectPaths(t *testing.T) {
+	stateTestProject(t)
+
+	if got, want := projectLockPath(), "ailloy.lock"; got != want {
+		t.Errorf("projectLockPath() = %q, want %q", got, want)
+	}
+	if got, want := projectManifestPath(), filepath.Join(".ailloy", "installed.yaml"); got != want {
+		t.Errorf("projectManifestPath() = %q, want %q", got, want)
+	}
+	if got, want := projectFluxDir(), filepath.Join(".ailloy", "flux"); got != want {
+		t.Errorf("projectFluxDir() = %q, want %q", got, want)
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skipf("no home dir: %v", err)
 	}
 	stateRoot := filepath.Join(home, ".ailloy", "projects") + string(filepath.Separator)
-	if got := projectLockPath(); got != filepath.Join(projectStateDir(), "ailloy.lock") || !strings.HasPrefix(got, stateRoot) {
-		t.Errorf("projectLockPath() = %q, want <state dir>/ailloy.lock under %q", got, stateRoot)
+	if got := projectStateDir(); !strings.HasPrefix(got, stateRoot) {
+		t.Errorf("projectStateDir() = %q, want under %q", got, stateRoot)
 	}
-	if got := projectManifestPath(); got != filepath.Join(projectStateDir(), "installed.yaml") || !strings.HasPrefix(got, stateRoot) {
-		t.Errorf("projectManifestPath() = %q, want <state dir>/installed.yaml under %q", got, stateRoot)
+}
+
+// Given AILLOY_PROJECT_STATE=all, Then the record files move into the state
+// dir with everything else.
+func TestProjectPaths_AllMode(t *testing.T) {
+	stateTestProject(t)
+	t.Setenv(projectstate.EnvMode, "all")
+
+	for _, tc := range []struct{ name, got, want string }{
+		{"lock", projectLockPath(), filepath.Join(projectStateDir(), "ailloy.lock")},
+		{"manifest", projectManifestPath(), filepath.Join(projectStateDir(), "installed.yaml")},
+		{"flux", projectFluxDir(), filepath.Join(projectStateDir(), "flux")},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
 	}
 }
 

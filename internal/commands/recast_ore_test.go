@@ -62,7 +62,7 @@ func TestRecast_DropsOreFromMold_DecrementsDependentsAndGCs(t *testing.T) {
 			},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestPruneRemovedDeps_KeepsStillDeclared(t *testing.T) {
 			},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestPruneRemovedDeps_KeepsEntryWithOtherDependents(t *testing.T) {
 			},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}

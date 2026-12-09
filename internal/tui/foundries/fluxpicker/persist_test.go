@@ -1,7 +1,6 @@
 package fluxpicker
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	yaml "github.com/goccy/go-yaml"
 
 	"github.com/nimble-giant/ailloy/pkg/mold"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 func TestWriteFluxFile_CreatesFile(t *testing.T) {
@@ -75,7 +75,7 @@ func TestPersistOverrides_ProjectWritesFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if want := filepath.Join(projectstate.Dir(), "flux", "agents.yaml"); path != want {
+	if want := filepath.Join(projectstate.FluxDir(), "agents.yaml"); path != want {
 		t.Fatalf("path = %q want %q", path, want)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -159,7 +159,7 @@ func TestPersistFoundryOverridesFansOutToProject(t *testing.T) {
 	// beta also gets its per-mold theme. gamma gets only per-mold theme.
 	for _, name := range []string{"alpha", "beta", "gamma"} {
 		slug := mold.FluxFileSlug(refs[name])
-		path := filepath.Join(projectstate.Dir(), "flux", slug+".yaml")
+		path := filepath.Join(projectstate.FluxDir(), slug+".yaml")
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("expected %s to exist (%s flux file): %v", path, name, err)
 		}
@@ -170,7 +170,7 @@ func TestPersistFoundryOverridesFansOutToProject(t *testing.T) {
 
 	// Spot-check beta's content.
 	betaSlug := mold.FluxFileSlug(refs["beta"])
-	b, _ := os.ReadFile(filepath.Join(projectstate.Dir(), "flux", betaSlug+".yaml"))
+	b, _ := os.ReadFile(filepath.Join(projectstate.FluxDir(), betaSlug+".yaml"))
 	if !strings.Contains(string(b), "claude") || !strings.Contains(string(b), "noon") {
 		t.Errorf("beta flux file missing expected content:\n%s", b)
 	}

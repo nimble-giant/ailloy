@@ -10,20 +10,19 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// InstalledManifestPath is the manifest path relative to a legacy-layout
-// root. The global manifest still lives here under the home directory
-// (~/.ailloy/installed.yaml); project manifests live in the project's state
-// dir — use ProjectManifestPath.
+// InstalledManifestPath is the manifest path relative to a project or home
+// root. The global manifest lives here under the home directory
+// (~/.ailloy/installed.yaml).
 const InstalledManifestPath = ".ailloy/installed.yaml"
 
 // ManifestFileName is the installed manifest's file name.
-const ManifestFileName = "installed.yaml"
+const ManifestFileName = projectstate.ManifestFileName
 
 // ProjectManifestPath returns the installed-manifest path for the project
-// rooted at the current working directory. It lives in the project's state
-// dir under ~/.ailloy/projects/, not in the project tree.
+// rooted at the current working directory. It is a record file, so by default
+// it stays in the project at .ailloy/installed.yaml; see pkg/projectstate.
 func ProjectManifestPath() string {
-	return filepath.Join(projectstate.Dir(), ManifestFileName)
+	return projectstate.ManifestPath()
 }
 
 // CastOptionsRecord captures the option-shaped flags that drove a `cast`

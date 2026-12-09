@@ -2,11 +2,12 @@ package commands
 
 import (
 	"fmt"
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/mold"
 )

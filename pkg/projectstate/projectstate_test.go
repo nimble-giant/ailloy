@@ -15,6 +15,7 @@ func isolate(t *testing.T) (string, string) {
 	project := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(EnvDir, "")
+	t.Setenv(EnvMode, "")
 	t.Chdir(project)
 	return home, project
 }
@@ -102,112 +103,6 @@ func TestDirFor_EnvOverride(t *testing.T) {
 	}
 }
 
-// Given a project that still has legacy in-project bookkeeping, When
-// MigrateLegacy runs, Then every known artifact moves into the state dir,
-// unknown files are left alone, and the project tree is cleaned up.
-func TestMigrateLegacy_MovesKnownArtifacts(t *testing.T) {
-	_, project := isolate(t)
-	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "molds: []\n")
-	mustWrite(t, filepath.Join(project, ".ailloy", "state.yaml"), "blankDirs: []\n")
-	mustWrite(t, filepath.Join(project, ".ailloy", "flux", "m.yaml"), "a: 1\n")
-	mustWrite(t, filepath.Join(project, ".ailloy", "ores", "o", "ore.yaml"), "kind: ore\n")
-	mustWrite(t, filepath.Join(project, ".ailloy", "ingots", "i", "ingot.yaml"), "name: i\n")
-	mustWrite(t, filepath.Join(project, "ailloy.lock"), "apiVersion: v1\n")
-
-	res, err := MigrateLegacy(".")
-	if err != nil {
-		t.Fatalf("MigrateLegacy: %v", err)
-	}
-	if len(res.Moved) != 6 {
-		t.Errorf("moved %d items, want 6: %v", len(res.Moved), res.Moved)
-	}
-	dir := Dir()
-	for rel, body := range map[string]string{
-		"installed.yaml":      "molds: []\n",
-		"state.yaml":          "blankDirs: []\n",
-		"flux/m.yaml":         "a: 1\n",
-		"ores/o/ore.yaml":     "kind: ore\n",
-		"ingots/i/ingot.yaml": "name: i\n",
-		LegacyLockFileName:    "apiVersion: v1\n",
-	} {
-		if got := mustRead(t, filepath.Join(dir, rel)); got != body {
-			t.Errorf("%s = %q, want %q", rel, got, body)
-		}
-	}
-	if exists(filepath.Join(project, ".ailloy")) {
-		t.Error("empty legacy .ailloy/ dir should be removed")
-	}
-	if exists(filepath.Join(project, "ailloy.lock")) {
-		t.Error("legacy ailloy.lock should be moved out of the project")
-	}
-	if root, ok := RootFor(dir); !ok || root == "" {
-		t.Errorf("RootFor(state dir) = %q, %v; want the project root recorded", root, ok)
-	}
-}
-
-// Given a legacy file AND an existing file at the destination, Then the
-// legacy copy is left in place (never clobber) and reported as a conflict.
-func TestMigrateLegacy_DoesNotClobber(t *testing.T) {
-	_, project := isolate(t)
-	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "legacy\n")
-	mustWrite(t, filepath.Join(project, ".ailloy", "plugin.json"), "{}\n")
-	mustWrite(t, filepath.Join(Dir(), "installed.yaml"), "current\n")
-
-	res, err := MigrateLegacy(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Conflicts) != 1 {
-		t.Errorf("conflicts = %v, want 1", res.Conflicts)
-	}
-	if got := mustRead(t, filepath.Join(Dir(), "installed.yaml")); got != "current\n" {
-		t.Errorf("destination clobbered: %q", got)
-	}
-	if !exists(filepath.Join(project, ".ailloy", "installed.yaml")) {
-		t.Error("conflicting legacy file should be left in place")
-	}
-	if !exists(filepath.Join(project, ".ailloy", "plugin.json")) {
-		t.Error("unknown files in .ailloy/ must be left alone")
-	}
-}
-
-// Given nothing legacy, Then MigrateLegacy is a no-op and creates nothing.
-func TestMigrateLegacy_NoopWhenClean(t *testing.T) {
-	isolate(t)
-	res, err := MigrateLegacy(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Moved)+len(res.Conflicts) != 0 {
-		t.Errorf("unexpected result %+v", res)
-	}
-	if exists(Dir()) {
-		t.Error("no-op migration must not create the state dir")
-	}
-}
-
-// Given the override points at the legacy dir, Then .ailloy/ entries stay put
-// and only the root-level lock moves in beside them.
-func TestMigrateLegacy_SkippedWhenOverrideIsLegacy(t *testing.T) {
-	_, project := isolate(t)
-	t.Setenv(EnvDir, ".ailloy")
-	mustWrite(t, filepath.Join(project, ".ailloy", "installed.yaml"), "x\n")
-	mustWrite(t, filepath.Join(project, "ailloy.lock"), "y\n")
-	res, err := MigrateLegacy(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Moved) != 1 || res.Moved[0] != "ailloy.lock" {
-		t.Errorf("moved %v; want only ailloy.lock", res.Moved)
-	}
-	if got := mustRead(t, filepath.Join(project, ".ailloy", "installed.yaml")); got != "x\n" {
-		t.Errorf("installed.yaml disturbed: %q", got)
-	}
-	if got := mustRead(t, filepath.Join(project, ".ailloy", "ailloy.lock")); got != "y\n" {
-		t.Errorf("lock not moved under .ailloy/: %q", got)
-	}
-}
-
 // Given state recorded for several projects, Then List reports each with its
 // root so users can discover which hidden dir belongs to which project.
 func TestRecordAndList(t *testing.T) {
@@ -245,25 +140,5 @@ func TestRecordAndList(t *testing.T) {
 		if !roots[canonical(p)] {
 			t.Errorf("List missing %q: %v", p, roots)
 		}
-	}
-}
-
-// Given ailloy runs from the home directory, Then ~/.ailloy is the GLOBAL
-// state (global manifest, ores, ingots, ~/ailloy.lock) and must never be
-// migrated into a per-project dir.
-func TestMigrateLegacy_NeverTouchesHome(t *testing.T) {
-	home, _ := isolate(t)
-	t.Chdir(home)
-	mustWrite(t, filepath.Join(home, ".ailloy", "installed.yaml"), "global\n")
-	mustWrite(t, filepath.Join(home, "ailloy.lock"), "global\n")
-	res, err := MigrateLegacy(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Moved) != 0 {
-		t.Fatalf("migrated global state: %v", res.Moved)
-	}
-	if !exists(filepath.Join(home, ".ailloy", "installed.yaml")) || !exists(filepath.Join(home, "ailloy.lock")) {
-		t.Fatal("global state was moved")
 	}
 }

@@ -8,12 +8,17 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// projectStateDir returns the current project's state dir. It lives under
-// ~/.ailloy/projects/, outside the project tree, and holds ailloy's
-// bookkeeping (installed manifest, lock, install state, persisted flux,
-// installed ores/ingots).
+// projectStateDir returns the current project's out-of-tree state dir. It
+// lives under ~/.ailloy/projects/ and holds the bookkeeping ailloy can
+// rebuild: install state and installed ores/ingots.
 func projectStateDir() string {
 	return projectstate.Dir()
+}
+
+// projectFluxDir returns the directory holding the current project's
+// persisted flux values.
+func projectFluxDir() string {
+	return projectstate.FluxDir()
 }
 
 // projectLockPath returns the current project's lock path (in its state dir).

@@ -1,12 +1,13 @@
 package commands
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/mold"
@@ -37,7 +38,7 @@ func TestInstallDeclaredDeps_BareIngotRef_MultiLayout_InstallsAll(t *testing.T) 
 		t.Fatalf("installDeclaredDeps: %v", err)
 	}
 
-	im, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im == nil {
 		t.Fatalf("read installed manifest: im=%v err=%v", im, err)
 	}
@@ -79,7 +80,7 @@ func TestInstallDeclaredDeps_SubpathIngotRef_InstallsOne(t *testing.T) {
 		t.Fatalf("installDeclaredDeps: %v", err)
 	}
 
-	im, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im == nil {
 		t.Fatalf("read installed manifest: im=%v err=%v", im, err)
 	}
@@ -113,7 +114,7 @@ func TestInstallDeclaredDeps_BareIngotRef_DoubleInvoke_NoReInstall(t *testing.T)
 		t.Fatalf("first install: %v", err)
 	}
 
-	im, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im == nil {
 		t.Fatalf("read manifest: im=%v err=%v", im, err)
 	}
@@ -130,7 +131,7 @@ func TestInstallDeclaredDeps_BareIngotRef_DoubleInvoke_NoReInstall(t *testing.T)
 		t.Fatalf("second install: %v", err)
 	}
 
-	im2, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im2, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im2 == nil {
 		t.Fatalf("read manifest after 2nd: im=%v err=%v", im2, err)
 	}

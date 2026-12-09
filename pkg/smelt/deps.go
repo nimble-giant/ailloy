@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
@@ -49,10 +48,6 @@ type artifactResolverFunc func(rawRef string, opts ...foundry.ResolveOption) (fs
 func collectDeps(moldDir string, m *mold.Mold) ([]archiveFile, *DepManifest, error) {
 	var resolveOpts []foundry.ResolveOption
 	lockPath := foundry.ProjectLockPathFor(moldDir)
-	if _, err := os.Stat(lockPath); err != nil {
-		// Fall back to a not-yet-migrated in-tree lock.
-		lockPath = filepath.Join(moldDir, foundry.LockFileName)
-	}
 	if _, err := os.Stat(lockPath); err == nil {
 		resolveOpts = append(resolveOpts, foundry.WithLockPath(lockPath))
 	}

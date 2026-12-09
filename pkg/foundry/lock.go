@@ -12,18 +12,19 @@ import (
 )
 
 // LockFileName is the default lock file name.
-const LockFileName = "ailloy.lock"
+const LockFileName = projectstate.LegacyLockFileName
 
 // ProjectLockPath returns the lock path for the project rooted at the
-// current working directory. Like the installed manifest it lives in the
-// project's state dir under ~/.ailloy/projects/, not in the project tree.
+// current working directory. Like the installed manifest it is a record file,
+// so by default it stays in the project at ./ailloy.lock; see
+// pkg/projectstate.
 func ProjectLockPath() string {
 	return ProjectLockPathFor(".")
 }
 
 // ProjectLockPathFor returns the lock path for the project rooted at root.
 func ProjectLockPathFor(root string) string {
-	return filepath.Join(projectstate.DirFor(root), LockFileName)
+	return projectstate.LockPathFor(root)
 }
 
 // LockEntry records the resolved version of a single mold dependency.

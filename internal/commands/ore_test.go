@@ -74,7 +74,7 @@ func TestRunOreRemove_HasMoldDependents_ErrorsWithoutForce(t *testing.T) {
 			{Name: "status", Source: "g/status-ore", Dependents: []string{"g/some-mold"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRunOreRemove_OnlyUserDependent_Removes(t *testing.T) {
 			{Name: "status", Source: "g/status-ore", Dependents: []string{"user"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestRunOreRemove_Force_OverridesMoldDependents(t *testing.T) {
 			{Name: "status", Source: "g/status-ore", Dependents: []string{"g/some-mold"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
