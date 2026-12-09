@@ -13,7 +13,12 @@ Every entry states behavior + expectation. Deeper docs: `docs/`. Do not duplicat
 | **ore** | A versioned behavior package: flux-schema fragment + defaults + optional `output:` mappings + optional `blanks/`. | Overlays a consuming mold: schema/defaults are namespaced under `ore.<namespace>.*`; gated by `{{if .ore.<ns>.enabled}}` (default `enabled: false`). |
 | **blank** | A markdown template file inside a mold, auto-discovered from the mold tree (reserved dirs/files excluded). | Rendered by Go `text/template`; supports flux vars, conditionals, ranges, `{{ingot}}`. |
 
-- **Project state lives outside the project.** Ailloy bookkeeping is not mold output: `installed.yaml`, `ailloy.lock`, `state.yaml`, project flux (`flux/`), installed `ores/` and `ingots/` live in a per-project state dir `~/.ailloy/projects/<sanitized-basename>-<sha256(abs path)[:12]>/` (`pkg/projectstate`), with `project.yaml` recording the root. Only rendered blanks/workflows/plugin files are written to the project. `AILLOY_PROJECT_STATE_DIR` overrides (relative → against project root; `.ailloy` keeps state in-tree). Global scope (`--global`) still uses `~/.ailloy/*` and `~/ailloy.lock`.
+- **Project state splits records from rebuildable state** (`pkg/projectstate`).
+  - **Records stay in the project** so they can be committed: `.ailloy/installed.yaml`, `.ailloy/flux/`, `./ailloy.lock`.
+  - **Rebuildable state leaves the project**: `state.yaml`, installed `ores/` and `ingots/` live in a per-project state dir `~/.ailloy/projects/<sanitized-basename>-<sha256(abs path)[:12]>/`, with `project.yaml` recording the root. Only rendered blanks/workflows/plugin files are otherwise written to the project.
+  - `AILLOY_PROJECT_STATE_DIR` overrides where out-of-tree state lives (relative → against project root; `.ailloy` keeps it in-tree).
+  - `AILLOY_PROJECT_STATE=all` (opt-in) resolves the records in the state dir too. Records still present in the project are used **where they are** — the mode never relocates files, so turning it on cannot orphan a committed lock. An unknown value warns and falls back to the default.
+  - Global scope (`--global`) still uses `~/.ailloy/*` and `~/ailloy.lock`.
 - Reserved files (never installed as blanks): `mold.yaml`, `flux.yaml`, `flux.schema.yaml`, `ingot.yaml`, `ore.yaml`, `README.md`, `LICENSE`, `.ailloyignore`, etc.
 - `.ailloyignore` (or `mold.yaml` `ignore:`) excludes files from `cast`/`forge` (not `smelt`).
 
@@ -21,11 +26,11 @@ Every entry states behavior + expectation. Deeper docs: `docs/`. Do not duplicat
 
 Renders a mold's blanks with resolved flux and writes them to destination paths in the target project.
 
-- **Flux precedence** (low→high): `mold.yaml` inline `flux:`/`output:` defaults → `flux.yaml` defaults + ore overlays → persisted `~/.ailloy/flux/<slug>.yaml` then `<state dir>/flux/<slug>.yaml` → `-f`/`--values` files (layered left→right) → `--set key=value` (highest).
+- **Flux precedence** (low→high): `mold.yaml` inline `flux:`/`output:` defaults → `flux.yaml` defaults + ore overlays → persisted `~/.ailloy/flux/<slug>.yaml` then `.ailloy/flux/<slug>.yaml` → `-f`/`--values` files (layered left→right) → `--set key=value` (highest).
 - `--set` uses dotted paths (`project.organization=acme`); YAML-structured values parse; plain scalars stay strings.
 - Flux validation runs during cast (required non-empty, type conformance); violations warn, not fatal.
 - Declared ore deps are auto-installed to `<state dir>/ores/` before rendering.
-- Writes `<state dir>/installed.yaml` (provenance: source, version, commit, file SHA-256s for uninstall drift). Updates `ailloy.lock` only if it already exists.
+- Writes `.ailloy/installed.yaml` (provenance: source, version, commit, file SHA-256s for uninstall drift). Updates `ailloy.lock` only if it already exists.
 - `--claude-plugin` packages rendered output as a Claude Code plugin instead of loose files.
 
 ### Output mapping (source → destination)
@@ -90,8 +95,8 @@ Packages a mold for distribution. Two output modes via `-o` (`--output-format`);
 - A foundry is an **SCM-native registry**: a git repo of molds/ingots/ores. Versions are git tags; no central index required.
 - Version refs: `latest`/none (highest semver, always re-resolves), exact (`@v1.2.3`), constraint (`@^1.0.0`, `@~1.2`, `@>=1.0`), branch (`@main`, mutable — warns), SHA (`@abc1234`).
 - Resolution uses `git ls-remote --tags` (no clone to pick a version). Monorepo subpaths prefer `<subpath>-v*` tags, falling back to plain tags.
-- **`ailloy.lock`** (opt-in via `quench`; in `<state dir>/`, or `<moldDir>`'s state dir / legacy `<moldDir>/ailloy.lock` for `smelt`): pins each dep to an exact commit SHA. On resolve, a locked non-`latest`/branch/SHA ref that still satisfies its constraint skips remote resolution; `latest` always re-resolves.
-- **`<state dir>/installed.yaml`**: always written by cast; records source/version/commit/timestamp/file hashes and `InstalledAs` (direct|transitive) for cascade-uninstall.
+- **`ailloy.lock`** (opt-in via `quench`; at the project root, or `<moldDir>/ailloy.lock` for `smelt`): pins each dep to an exact commit SHA. On resolve, a locked non-`latest`/branch/SHA ref that still satisfies its constraint skips remote resolution; `latest` always re-resolves.
+- **`.ailloy/installed.yaml`**: always written by cast; records source/version/commit/timestamp/file hashes and `InstalledAs` (direct|transitive) for cascade-uninstall.
 - Cache: `~/.ailloy/cache/<host>/<owner>/<repo>/` (shared bare clone + per-version snapshots).
 - **Cache concurrency (regression-critical)**: every cache write for a repo (clone, fetch, snapshot) holds a per-repo lock, in-process plus an OS file lock on `<repo>/.lock` (`flock`/`LockFileEx`), so concurrent casts and `ailloy serve` requests sharing the cache never race; the OS drops the lock if the holder dies. Bare clones and version snapshots are built in a `.tmp-*` sibling and renamed into place, so a half-written one is never read; `.`-prefixed dirs are not listed as versions.
 
@@ -113,6 +118,6 @@ HTTP server that renders casts just in time for clients without the CLI. Code: `
 - **recast** (`upgrade`): re-resolve installed molds to newer versions and re-render; refreshes `installed.yaml` and (if present) `ailloy.lock`. Layers `--set`/`-f`/`--with-workflows` on top of the original cast's recorded options.
 - **quench**: opt into `ailloy.lock` by pinning everything in `installed.yaml`; `--verify` is a CI drift check.
 - **evolve** (`reinstall`): self-upgrade the ailloy binary from the latest GitHub release; refuses on Homebrew installs.
-- **state** (`path`/`list`/`migrate`): print/list per-project state dirs. Every command (except help/completion) first migrates legacy `.ailloy/{installed.yaml,state.yaml,flux,ores,ingots}` + `./ailloy.lock` into the state dir: never overwrites (conflicts left in place + warned), leaves unknown `.ailloy/` files, removes `.ailloy/` once empty, never runs in `$HOME` (that's global state). After each command, `project.yaml` is recorded if the state dir exists.
+- **state** (`path`/`list`/`migrate`): print/list per-project state dirs. Every command (except help/completion) first migrates legacy `.ailloy/{state.yaml,ores,ingots}` into the state dir: never overwrites (conflicts left in place + warned), leaves unknown `.ailloy/` files, removes `.ailloy/` once empty, never runs in `$HOME` (that's global state). **Startup never moves record files** — `.ailloy/installed.yaml`, `.ailloy/flux/` and `./ailloy.lock` move only on an explicit `ailloy state migrate` under `AILLOY_PROJECT_STATE=all`, which first warns about any that `git ls-files` reports as tracked. After each command, `project.yaml` is recorded if the state dir exists.
 - **cache clear**: clear on-disk cache under `~/.ailloy/cache/` (`--molds`, `--indexes`, `--dry-run`, `--yes`).
 - **mold new/list/show**: scaffold / list / display molds.

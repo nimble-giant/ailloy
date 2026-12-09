@@ -2,6 +2,7 @@ package health
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,7 +11,6 @@ import (
 	"github.com/nimble-giant/ailloy/pkg/foundry/index"
 	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"github.com/nimble-giant/ailloy/pkg/styles"
-	"path/filepath"
 )
 
 var (

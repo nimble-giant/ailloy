@@ -2,12 +2,13 @@ package commands
 
 import (
 	"fmt"
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 )
@@ -234,7 +235,7 @@ func TestE2E_Recast_RerenderWithRecordedOptions(t *testing.T) {
 	}
 
 	// Manifest must record the --set override so a no-flag recast can replay it.
-	manifest, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(project), "installed.yaml"))
+	manifest, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(project))
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
@@ -276,7 +277,7 @@ func TestE2E_Recast_RerenderWithRecordedOptions(t *testing.T) {
 		t.Errorf("expected recast --set to update render, got:\n%s", got)
 	}
 
-	manifest, err = foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(project), "installed.yaml"))
+	manifest, err = foundry.ReadInstalledManifest(projectstate.ManifestPathFor(project))
 	if err != nil {
 		t.Fatalf("re-read manifest: %v", err)
 	}
@@ -307,7 +308,7 @@ func TestE2E_Recast_DryRunWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read README before: %v", err)
 	}
-	manifestPath := filepath.Join(projectstate.DirFor(project), "installed.yaml")
+	manifestPath := projectstate.ManifestPathFor(project)
 	manBefore, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("read manifest before: %v", err)

@@ -1,10 +1,11 @@
 package mold
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // FluxFileSlug derives a deterministic, filesystem-safe filename stem from a
@@ -65,7 +66,7 @@ func PersistedFluxPaths(ref string) []string {
 			paths = append(paths, p)
 		}
 	}
-	p := filepath.Join(projectstate.Dir(), "flux", slug+".yaml")
+	p := filepath.Join(projectstate.FluxDir(), slug+".yaml")
 	if persistedFluxFileExists(p) {
 		paths = append(paths, p)
 	}

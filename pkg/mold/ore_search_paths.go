@@ -1,9 +1,10 @@
 package mold
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"io/fs"
 	"os"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // BuildDefaultOreSearchPaths returns the canonical ore-search-path order used

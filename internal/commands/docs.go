@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"io"
 	"os"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
 	clidocs "github.com/nimble-giant/ailloy/docs"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"github.com/nimble-giant/ailloy/pkg/styles"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -76,9 +76,10 @@ func init() {
 		}
 	}
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		// Move legacy in-project bookkeeping (.ailloy/, ailloy.lock) into the
-		// project's state dir before any command reads it.
+		// Move legacy rebuildable state out of the project tree before any
+		// command reads it. Record files are left for `state migrate`.
 		if !rootDocs && !skipsStateHooks(cmd.Name()) && cmd != stateMigrateCmd {
+			warnInvalidStateMode(cmd.ErrOrStderr())
 			migrateProjectState(cmd.ErrOrStderr())
 		}
 		if !rootDocs {

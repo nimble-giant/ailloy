@@ -1,10 +1,11 @@
 package commands
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 )
@@ -59,7 +60,7 @@ func TestRunIngotAdd_SingleIngot_RecordsArtifactAndLock(t *testing.T) {
 		t.Fatalf("expected ingot.yaml under .ailloy/ingots/solo/, got: %v", err)
 	}
 
-	im, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im == nil {
 		t.Fatalf("read installed manifest: im=%v err=%v", im, err)
 	}
@@ -116,7 +117,7 @@ func TestRunIngotAdd_MultiIngot_InstallsAll(t *testing.T) {
 		}
 	}
 
-	im, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(projectDir), "installed.yaml"))
+	im, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(projectDir))
 	if err != nil || im == nil {
 		t.Fatalf("read installed manifest: im=%v err=%v", im, err)
 	}

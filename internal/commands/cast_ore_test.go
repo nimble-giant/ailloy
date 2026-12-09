@@ -1,11 +1,12 @@
 package commands
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/mold"
@@ -67,7 +68,7 @@ func TestInstallDeclaredDeps_InstallsMissingOre(t *testing.T) {
 		t.Errorf("ore not installed: %v", err)
 	}
 
-	m, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	m, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(moldDir))
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestInstallDeclaredDeps_AppendsDependent(t *testing.T) {
 		t.Fatalf("second install: %v", err)
 	}
 
-	m, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	m, _ := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(moldDir))
 	if m == nil {
 		t.Fatal("manifest missing")
 	}
@@ -276,7 +277,7 @@ func TestInstallDeclaredDeps_DistinctSubpathsCoexist(t *testing.T) {
 		t.Fatalf("installDeclaredDeps: %v", err)
 	}
 
-	im, _ := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(moldDir), "installed.yaml"))
+	im, _ := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(moldDir))
 	if im == nil {
 		t.Fatal("manifest missing")
 	}

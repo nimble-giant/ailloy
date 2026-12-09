@@ -1,13 +1,14 @@
 package commands
 
 import (
-	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/foundry/depgraph"
@@ -223,7 +224,7 @@ func TestCastTransitiveDeps_InstallsLeafAsTransitive(t *testing.T) {
 			Commit: "sha-root", InstalledAs: "direct",
 		}},
 	}
-	if err := foundry.WriteInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"), manifest); err != nil {
+	if err := foundry.WriteInstalledManifest(projectstate.ManifestPathFor(tmp), manifest); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,7 +238,7 @@ func TestCastTransitiveDeps_InstallsLeafAsTransitive(t *testing.T) {
 	}
 
 	// installed.yaml should now have the leaf as transitive.
-	got, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"))
+	got, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(tmp))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func TestCastTransitiveDeps_EmbeddedDepWithIngots(t *testing.T) {
 	rootResult := &foundry.ResolveResult{Ref: rootRef}
 
 	manifest := &foundry.InstalledManifest{APIVersion: "v1", Molds: []foundry.InstalledEntry{}}
-	if err := foundry.WriteInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"), manifest); err != nil {
+	if err := foundry.WriteInstalledManifest(projectstate.ManifestPathFor(tmp), manifest); err != nil {
 		t.Fatal(err)
 	}
 
@@ -367,7 +368,7 @@ func TestCastTransitiveDeps_EmbeddedDepWithIngots(t *testing.T) {
 	// but the cast itself must not fail — if stageIngotsFromFS had not worked,
 	// the IngotResolver would have found no search path for "ingots" and any
 	// template that references an ingot would blow up during copyResolvedFiles).
-	got, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"))
+	got, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(tmp))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +425,7 @@ func TestCastTransitiveDeps_LocalDirSentinel(t *testing.T) {
 		APIVersion: "v1",
 		Molds:      []foundry.InstalledEntry{},
 	}
-	if err := foundry.WriteInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"), manifest); err != nil {
+	if err := foundry.WriteInstalledManifest(projectstate.ManifestPathFor(tmp), manifest); err != nil {
 		t.Fatal(err)
 	}
 
@@ -438,7 +439,7 @@ func TestCastTransitiveDeps_LocalDirSentinel(t *testing.T) {
 	}
 
 	// installed.yaml should record the leaf as transitive.
-	got, err := foundry.ReadInstalledManifest(filepath.Join(projectstate.DirFor(tmp), "installed.yaml"))
+	got, err := foundry.ReadInstalledManifest(projectstate.ManifestPathFor(tmp))
 	if err != nil {
 		t.Fatal(err)
 	}

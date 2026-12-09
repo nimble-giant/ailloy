@@ -27,7 +27,7 @@ func TestUninstall_SoleMoldUsingOre_RemovesOre(t *testing.T) {
 			{Name: "status", Source: "github.com/example/status-ore", Version: "1.0.0", Dependents: []string{moldKey}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestUninstall_TwoMoldsShareOre_FirstUninstallLeavesOre(t *testing.T) {
 			{Name: "status", Source: "github.com/example/status-ore", Dependents: []string{moldA, moldB}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestCascadeUninstallTransitiveMolds_OrphanRemoved(t *testing.T) {
 
 	parentKey := "github.com/example/parent"
 	leafSrc := "github.com/example/leaf"
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 
 	// Pre-stage a transitive entry whose only parent is the one being removed,
 	// AND lay down its installed file so UninstallMold has something to remove.
@@ -141,7 +141,7 @@ func TestCascadeUninstallTransitiveMolds_DirectKeptStripsParent(t *testing.T) {
 	}
 
 	parentKey := "github.com/example/parent"
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 
 	// Direct cast that happens to also list parent in InstalledBy. Must NOT
 	// be removed; parent should just be stripped from InstalledBy.
@@ -182,7 +182,7 @@ func TestCascadeUninstallTransitiveMolds_SharedTransitiveKept(t *testing.T) {
 
 	parentA := "github.com/example/a"
 	parentB := "github.com/example/b"
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 
 	manifest := &foundry.InstalledManifest{
 		APIVersion: "v1",
@@ -242,7 +242,7 @@ func TestUninstall_OreWithUserSentinel_NotAutoRemoved(t *testing.T) {
 			{Name: "status", Source: "github.com/example/status-ore", Dependents: []string{moldKey, "user"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}

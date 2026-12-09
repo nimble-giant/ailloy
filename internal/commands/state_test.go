@@ -14,6 +14,7 @@ func stateTestProject(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(projectstate.EnvDir, "")
+	t.Setenv(projectstate.EnvMode, "")
 	dir := t.TempDir()
 	t.Chdir(dir)
 	return dir
@@ -29,45 +30,6 @@ func TestStatePath_PrintsProjectStateDir(t *testing.T) {
 	}
 	if got := strings.TrimSpace(out.String()); got != projectStateDir() {
 		t.Errorf("state path = %q, want %q", got, projectStateDir())
-	}
-}
-
-// Given a project with legacy in-tree bookkeeping, When any ailloy command
-// starts, Then the files move to the state dir with a one-line notice.
-func TestMigrateProjectState_MovesLegacyAndNotifies(t *testing.T) {
-	dir := stateTestProject(t)
-	legacy := filepath.Join(dir, ".ailloy", "installed.yaml")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("apiVersion: v1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "ailloy.lock"), []byte("apiVersion: v1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var errOut bytes.Buffer
-	migrateProjectState(&errOut)
-
-	if _, err := os.Stat(projectManifestPath()); err != nil {
-		t.Errorf("manifest not migrated: %v", err)
-	}
-	if _, err := os.Stat(projectLockPath()); err != nil {
-		t.Errorf("lock not migrated: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".ailloy")); !os.IsNotExist(err) {
-		t.Errorf("legacy .ailloy/ should be gone, stat err = %v", err)
-	}
-	if !strings.Contains(errOut.String(), projectStateDir()) {
-		t.Errorf("notice should name the new location; got %q", errOut.String())
-	}
-
-	// Second run is silent.
-	errOut.Reset()
-	migrateProjectState(&errOut)
-	if errOut.Len() != 0 {
-		t.Errorf("second migration should be silent; got %q", errOut.String())
 	}
 }
 

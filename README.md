@@ -259,16 +259,16 @@ non-interactive shell it refuses to run without `--yes`. See
 <details>
 <summary><strong><code>state</code></strong> — locate ailloy's per-project bookkeeping</summary>
 
-Ailloy keeps its bookkeeping (installed manifest, `ailloy.lock`, install
-state, project flux, installed ores and ingots) out of your project, in
-`~/.ailloy/projects/<project>-<hash>/`. Only rendered mold output lands in
-the project. Legacy `.ailloy/` and `ailloy.lock` files are moved there
-automatically. See [`docs/project-state.md`](docs/project-state.md).
+Ailloy keeps the bookkeeping worth committing in your project
+(`.ailloy/installed.yaml`, `.ailloy/flux/`, `ailloy.lock`) and the rest —
+install state and the ores/ingots it downloaded — in
+`~/.ailloy/projects/<project>-<hash>/`. See
+[`docs/project-state.md`](docs/project-state.md).
 
-- `state path` — print this project's state directory
+- `state path` — print this project's out-of-tree state directory
 - `state list` — list every project with ailloy state
 - `state migrate` — move legacy in-project bookkeeping now
-- `AILLOY_PROJECT_STATE_DIR=.ailloy` — keep state (lock included) in the project
+- `AILLOY_PROJECT_STATE=all` — move the records out of the project too
 
 </details>
 
@@ -280,7 +280,7 @@ Uses the install manifest (`files:` + `fileHashes:` in `ailloy.lock`) so
 user-modified files are retained unless `--force` is passed; files claimed
 by another casted mold are retained automatically.
 
-- `-g/--global` — operate on `~/ailloy.lock` instead of the project's state-dir lock
+- `-g/--global` — operate on `~/ailloy.lock` instead of `./ailloy.lock`
 - `--dry-run` — print what would be removed without touching disk
 - `--force` — delete files even if modified since cast
 

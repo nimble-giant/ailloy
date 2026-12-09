@@ -34,7 +34,7 @@ func TestRunIngotRemove_HasMoldDependents_ErrorsWithoutForce(t *testing.T) {
 			{Name: "github-patterns", Source: "g/gp", Dependents: []string{"g/some-mold"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestRunIngotRemove_OnlyUserDependent_Removes(t *testing.T) {
 			{Name: "github-patterns", Source: "g/gp", Dependents: []string{"user"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRunIngotRemove_Force_OverridesMoldDependents(t *testing.T) {
 			{Name: "github-patterns", Source: "g/gp", Dependents: []string{"g/some-mold"}},
 		},
 	}
-	manifestPath := filepath.Join(projectStateDir(), "installed.yaml")
+	manifestPath := projectManifestPath()
 	if err := foundry.WriteInstalledManifest(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
