@@ -311,15 +311,22 @@ func TestCast_RendererErrorStatus(t *testing.T) {
 		t.Fatalf("body = %v", body)
 	}
 
-	fr.err = errors.New("boom")
+	// A plain error is a 500 with a generic message: its text (paths,
+	// remote URLs) stays in the server log.
+	fr.err = errors.New("open /home/srv/.ailloy/cache/secret: boom")
 	resp = postCast(t, ts, `{"mold":"github.com/acme/molds"}`, nil)
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("plain error status = %d, want 500", resp.StatusCode)
 	}
+	body = nil
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if body["error"] != "internal error" {
+		t.Fatalf("plain error body = %v, want generic message", body)
+	}
 }
 
 func TestCast_RefusesUnsafeOutputPaths(t *testing.T) {
-	for _, p := range []string{"../escape.md", "/etc/passwd", "a/../../b", ""} {
+	for _, p := range []string{"../escape.md", "/etc/passwd", "a/../../b", "", "C:evil", "C:/x", `a\b`, "dir/file:stream"} {
 		t.Run(p, func(t *testing.T) {
 			fr := &fakeRenderer{result: &CastResult{Mold: "evil", Files: []File{{Path: p, Content: []byte("x")}}}}
 			ts := newTestServer(t, fr, Config{Public: true})
