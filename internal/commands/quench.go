@@ -18,7 +18,8 @@ var quenchCmd = &cobra.Command{
 	Long: `Pin installed molds to exact versions and verify integrity (alias: lock).
 
 Creates or refreshes ailloy.lock by pinning each mold in .ailloy/installed.yaml
-to its current resolved version and commit. Once ailloy.lock exists, subsequent
+to its current resolved version and commit. Both files stay in the project so
+they can be committed. Once ailloy.lock exists, subsequent
 'cast', 'ingot add', and 'recast' will keep it in sync automatically.
 
 Pass a reference to quench a single mold. Use --verify to check existing pins

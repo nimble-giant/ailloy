@@ -240,10 +240,10 @@ helm package ./my-chart             ailloy smelt ./my-mold     ailloy package ./
 
 ### Dependencies and lock files
 
-Both tools pin dependency versions in a lock file, but Ailloy's `ailloy.lock` is **opt-in** rather than auto-generated. Cast always writes a provenance manifest at `.ailloy/installed.yaml` (commit it to git like `package.json`), but the lock file is created only when you run `ailloy quench`. Once it exists, `cast`, `ingot add`, and `recast` keep it in sync automatically. `ailloy quench --verify` is the CI-friendly drift check.
+Both tools pin dependency versions in a lock file, but Ailloy's `ailloy.lock` is **opt-in** rather than auto-generated. Cast always writes a provenance manifest, `.ailloy/installed.yaml`, but the lock file is created only when you run `ailloy quench`. Once it exists, `cast`, `ingot add`, and `recast` keep it in sync automatically. `ailloy quench --verify` is the CI-friendly drift check.
 
 ```yaml
-# .ailloy/installed.yaml — always written by cast/ingot add
+# installed.yaml — always written by cast/ingot add
 apiVersion: v1
 molds:
   - name: nimble-mold

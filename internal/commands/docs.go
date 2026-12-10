@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
 	clidocs "github.com/nimble-giant/ailloy/docs"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 	"github.com/nimble-giant/ailloy/pkg/styles"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -75,6 +76,12 @@ func init() {
 		}
 	}
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		// Move legacy rebuildable state out of the project tree before any
+		// command reads it. Record files are left for `state migrate`.
+		if !rootDocs && !skipsStateHooks(cmd.Name()) && cmd != stateMigrateCmd {
+			warnInvalidStateMode(cmd.ErrOrStderr())
+			migrateProjectState(cmd.ErrOrStderr())
+		}
 		if !rootDocs {
 			return nil
 		}
@@ -93,6 +100,14 @@ func init() {
 		cmd.Run = nil
 		cmd.PostRun = nil
 		cmd.PostRunE = nil
+		return nil
+	}
+	// Record which project a state dir belongs to so `ailloy state list` can
+	// map the hidden dirs back to projects.
+	rootCmd.PersistentPostRunE = func(cmd *cobra.Command, args []string) error {
+		if !skipsStateHooks(cmd.Name()) {
+			_ = projectstate.Record(".")
+		}
 		return nil
 	}
 }

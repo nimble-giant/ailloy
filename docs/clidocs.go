@@ -84,6 +84,7 @@ var CommandTopic = map[string]string{
 	"ingot":   "ingots",
 	"cache":   "cache",
 	"serve":   "serve",
+	"state":   "project-state",
 }
 
 // FS exposes the embedded filesystem for advanced consumers (e.g. tests).

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
+
 	"github.com/nimble-giant/ailloy/pkg/mold"
 )
 
@@ -51,7 +53,7 @@ dependencies:
 		t.Fatalf("runTemper: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(moldDir, ".ailloy", "ores")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(projectstate.DirFor(moldDir), "ores")); !os.IsNotExist(err) {
 		t.Errorf(".ailloy/ores should not exist after temper: %v", err)
 	}
 }

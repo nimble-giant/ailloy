@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 func writeFileT(t *testing.T, path, content string) {
@@ -221,5 +223,35 @@ func TestUninstallMold_DropsLockEntryToo(t *testing.T) {
 	loaded, _ := ReadLockFile(LockFileName)
 	if loaded == nil || len(loaded.Molds) != 1 || loaded.Molds[0].Source != "github.com/x/other" {
 		t.Errorf("lock entry not cleaned up: %+v", loaded)
+	}
+}
+
+// Given a project manifest, Then uninstall maps it back to the project root
+// and to the lock that sits with it. Getting this wrong makes uninstall
+// resolve recorded files against the wrong root, so pin both layouts.
+func TestManifestPathResolution_RecordLayouts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(projectstate.EnvDir, "")
+	t.Setenv(projectstate.EnvMode, "")
+	t.Chdir(t.TempDir())
+
+	// Default: the manifest is in the project at .ailloy/installed.yaml and
+	// the lock sits at the project root.
+	mp := projectstate.ManifestPath()
+	if got, want := projectRootForManifest(mp), "."; got != want {
+		t.Errorf("projectRootForManifest(%q) = %q, want %q", mp, got, want)
+	}
+	if got, want := lockPathForManifest(mp, "."), LockFileName; got != want {
+		t.Errorf("lockPathForManifest(%q) = %q, want %q", mp, got, want)
+	}
+
+	// AILLOY_PROJECT_STATE=all: both live in the state dir.
+	t.Setenv(projectstate.EnvMode, "all")
+	mp = projectstate.ManifestPath()
+	if got, want := projectRootForManifest(mp), "."; got != want {
+		t.Errorf("all-mode projectRootForManifest(%q) = %q, want %q", mp, got, want)
+	}
+	if got, want := lockPathForManifest(mp, "."), filepath.Join(projectstate.Dir(), LockFileName); got != want {
+		t.Errorf("all-mode lockPathForManifest(%q) = %q, want %q", mp, got, want)
 	}
 }

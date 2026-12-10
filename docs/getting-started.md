@@ -42,7 +42,9 @@ ailloy cast ./my-mold
 
 A successful cast writes a manifest to `.ailloy/installed.yaml` so the
 files can be tracked, refreshed (`ailloy recast`), or removed
-(`ailloy uninstall`).
+(`ailloy uninstall`). Ailloy's rebuildable bookkeeping (installed ores and
+ingots, install state) is kept out of the project — see
+[Project State](project-state.md).
 
 ## 3. Configure with Anneal
 
