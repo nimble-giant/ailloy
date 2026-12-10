@@ -631,8 +631,9 @@ Resolved molds are cached at `~/.ailloy/cache/` to avoid re-cloning on every inv
             └── v0.1.9/       # Another version
 ```
 
-- The `git/` directory is a bare clone used by all versions of that mold.
-- Version directories contain extracted file snapshots from `git archive`.
+- The `git/` directory is a bare clone used by all versions of that mold. It is a blobless partial clone (`--filter=blob:none`): every commit and tree, but file contents only for the molds you actually cast, fetched on demand. Casting one mold from a foundry of thousands downloads that mold's files, not the whole repo's. Caches made by older ailloy versions stay full clones and keep working.
+- Version directories contain extracted file snapshots from `git archive`. With a `//subpath`, only that subpath is extracted; casting another subpath at the same version adds it to the same snapshot.
+- `--offline` skips ailloy's own fetches, but a mold or version never cast before has no files in the partial clone yet, so git still has to download them (and fails without a network).
 - Deleting the cache triggers a re-clone on next use — it's safe to remove.
 
 ### Cache Hit

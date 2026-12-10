@@ -80,10 +80,10 @@ func TestFetcher_Fetch(t *testing.T) {
 		// clone --bare
 		if len(args) >= 3 && args[0] == "clone" && args[1] == "--bare" {
 			// Create fake bare clone structure.
-			if err := os.MkdirAll(args[3], 0750); err != nil {
+			if err := os.MkdirAll(args[len(args)-1], 0750); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(filepath.Join(args[3], "HEAD"), []byte("ref: refs/heads/main"), 0644); err != nil {
+			if err := os.WriteFile(filepath.Join(args[len(args)-1], "HEAD"), []byte("ref: refs/heads/main"), 0644); err != nil {
 				return nil, err
 			}
 			return []byte("Cloning into bare repository..."), nil
@@ -138,10 +138,10 @@ func TestFetcher_Fetch_Subpath(t *testing.T) {
 
 	git := func(args ...string) ([]byte, error) {
 		if len(args) >= 3 && args[0] == "clone" && args[1] == "--bare" {
-			if err := os.MkdirAll(args[3], 0750); err != nil {
+			if err := os.MkdirAll(args[len(args)-1], 0750); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(filepath.Join(args[3], "HEAD"), []byte("ref: refs/heads/main"), 0644); err != nil {
+			if err := os.WriteFile(filepath.Join(args[len(args)-1], "HEAD"), []byte("ref: refs/heads/main"), 0644); err != nil {
 				return nil, err
 			}
 			return []byte("Cloning..."), nil
@@ -247,15 +247,15 @@ func TestMoldVersionReaderFor(t *testing.T) {
 	git := func(args ...string) ([]byte, error) {
 		// clone --bare <url> <bareDir>
 		if len(args) >= 4 && args[0] == "clone" && args[1] == "--bare" {
-			if err := os.MkdirAll(args[3], 0750); err != nil {
+			if err := os.MkdirAll(args[len(args)-1], 0750); err != nil {
 				return nil, err
 			}
-			return nil, os.WriteFile(filepath.Join(args[3], "HEAD"), []byte("ref: refs/heads/main"), 0644)
+			return nil, os.WriteFile(filepath.Join(args[len(args)-1], "HEAD"), []byte("ref: refs/heads/main"), 0644)
 		}
 		// -C <bareDir> show <tag>:molds/launch/mold.yaml
 		if len(args) == 4 && args[0] == "-C" && args[2] == "show" {
 			shows++
-			switch args[3] {
+			switch args[len(args)-1] {
 			case "launch-v0.7.1:molds/launch/mold.yaml":
 				return []byte("name: replicated-launch\nversion: 0.2.1\n"), nil
 			case "launch-v0.6.0:molds/launch/mold.yaml":
@@ -314,13 +314,13 @@ func TestMoldVersionReaderFor_IngotAndOreManifests(t *testing.T) {
 
 			git := func(args ...string) ([]byte, error) {
 				if len(args) >= 4 && args[0] == "clone" && args[1] == "--bare" {
-					if err := os.MkdirAll(args[3], 0750); err != nil {
+					if err := os.MkdirAll(args[len(args)-1], 0750); err != nil {
 						return nil, err
 					}
-					return nil, os.WriteFile(filepath.Join(args[3], "HEAD"), []byte("ref: refs/heads/main"), 0644)
+					return nil, os.WriteFile(filepath.Join(args[len(args)-1], "HEAD"), []byte("ref: refs/heads/main"), 0644)
 				}
 				if len(args) == 4 && args[0] == "-C" && args[2] == "show" {
-					if args[3] == tag+":"+tc.manifest {
+					if args[len(args)-1] == tag+":"+tc.manifest {
 						return []byte(tc.body), nil
 					}
 					// mold.yaml (probed first) is absent for an ingot/ore subpath.
