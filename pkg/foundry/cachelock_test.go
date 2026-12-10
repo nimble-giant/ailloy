@@ -22,7 +22,7 @@ func racyGit(t *testing.T, tarData []byte, clones, archives *atomic.Int32) GitRu
 		switch {
 		case len(args) >= 4 && args[0] == "clone" && args[1] == "--bare":
 			clones.Add(1)
-			dest := args[3]
+			dest := args[len(args)-1]
 			if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
 				return nil, fmt.Errorf("fatal: destination path '%s' already exists and is not an empty directory", dest)
 			}
@@ -111,10 +111,10 @@ func TestFetcher_Fetch_FailedCloneLeavesNoDebris(t *testing.T) {
 			calls++
 			if calls == 1 {
 				// Half-written clone, then failure (e.g. network drop).
-				_ = os.WriteFile(filepath.Join(args[3], "config"), nil, 0600)
+				_ = os.WriteFile(filepath.Join(args[len(args)-1], "config"), nil, 0600)
 				return nil, errors.New("connection reset")
 			}
-			return nil, os.WriteFile(filepath.Join(args[3], "HEAD"), []byte("x"), 0600)
+			return nil, os.WriteFile(filepath.Join(args[len(args)-1], "HEAD"), []byte("x"), 0600)
 		}
 		if len(args) >= 3 && args[2] == "archive" {
 			return makeTarball(t, map[string]string{"mold.yaml": "name: m"}), nil

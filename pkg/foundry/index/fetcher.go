@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -72,9 +73,21 @@ func (f *Fetcher) fetchGitIndex(entry *FoundryEntry) (*Index, error) {
 		if err := os.MkdirAll(filepath.Dir(bareDir), 0750); err != nil {
 			return nil, fmt.Errorf("creating cache directory: %w", err)
 		}
-		out, err := f.git("clone", "--bare", entry.URL, bareDir)
+		// Blobless partial clone: the index needs one file, not every blob
+		// in what may be a foundry of thousands of molds.
+		out, err := f.git("clone", "--bare", "--filter=blob:none", entry.URL, bareDir)
 		if err != nil {
 			return nil, fmt.Errorf("git clone %s: %w", entry.URL, classifyGitError(err, out))
+		}
+	}
+
+	// In a partial clone, fetch foundry.yaml's blob explicitly first, so
+	// git show never fetches lazily and mixes its stderr into the YAML.
+	if out, err := f.git("-C", bareDir, "config", "--get", "remote.origin.promisor"); err == nil && strings.TrimSpace(string(out)) == "true" {
+		if oid, err := f.git("-C", bareDir, "rev-parse", "HEAD:"+indexFileName); err == nil {
+			_, _ = f.git("-C", bareDir, "-c", "fetch.negotiationAlgorithm=noop", "fetch",
+				"--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+				"--filter=blob:none", "origin", strings.TrimSpace(string(oid)))
 		}
 	}
 

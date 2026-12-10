@@ -15,8 +15,9 @@ import (
 // Two commands are intercepted:
 //   - git ls-remote --tags <url>   → reads tags from the local bare clone
 //   - git -C <dir> fetch ...       → no-op if the bare clone exists, error if not
+//     (this includes the blob prefetches of a partial clone)
 //
-// Any other network-requiring command (ls-remote for a branch, clone --bare)
+// Any other network-requiring command (ls-remote for a branch, clone)
 // returns an actionable error that names --offline as the cause.
 func NewOfflineGitRunner(git GitRunner, cacheDir string) GitRunner {
 	return func(args ...string) ([]byte, error) {
@@ -27,28 +28,24 @@ func NewOfflineGitRunner(git GitRunner, cacheDir string) GitRunner {
 			return localTagsOutput(bareDir, git)
 		}
 
-		// git -C <dir> fetch ...  →  no-op (skip network fetch of bare clone)
-		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
-			bareDir := args[1]
-			if _, err := os.Stat(filepath.Join(bareDir, "HEAD")); err != nil {
-				return nil, fmt.Errorf("offline mode: no cached clone at %s; run without --offline to fetch it", bareDir)
+		// git -C <dir> [-c k=v ...] fetch ...  →  no-op (skip network fetch of bare clone)
+		if dir, sub := gitSubcommand(args); sub == "fetch" && dir != "" {
+			if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+				return nil, fmt.Errorf("offline mode: no cached clone at %s; run without --offline to fetch it", dir)
 			}
 			return nil, nil
 		}
 
-		// git clone --bare <url> <dir>  →  error (can't create new bare clone offline)
+		// git clone [--bare] [--filter=...] <url> <dir>  →  error (can't create a new clone offline)
 		if len(args) >= 2 && args[0] == "clone" {
-			for _, a := range args {
-				if a == "--bare" {
-					url := ""
-					for i, a2 := range args {
-						if a2 == "--bare" && i+1 < len(args) {
-							url = args[i+1]
-						}
-					}
-					return nil, fmt.Errorf("offline mode: no cached clone for %q; run without --offline to fetch it", url)
+			url := ""
+			for _, a := range args[1:] {
+				if !strings.HasPrefix(a, "-") {
+					url = a
+					break
 				}
 			}
+			return nil, fmt.Errorf("offline mode: no cached clone for %q; run without --offline to fetch it", url)
 		}
 
 		// git ls-remote <url> refs/heads/<branch>  →  error (branch resolution needs network)
@@ -59,6 +56,25 @@ func NewOfflineGitRunner(git GitRunner, cacheDir string) GitRunner {
 		// All other commands (git show, git archive, git for-each-ref, etc.) pass through.
 		return git(args...)
 	}
+}
+
+// gitSubcommand skips git's leading global options (-C <dir>, -c <key=value>)
+// and returns the -C directory (if any) and the subcommand name.
+func gitSubcommand(args []string) (dir, sub string) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-C":
+			if i+1 < len(args) {
+				dir = args[i+1]
+			}
+			i++
+		case "-c":
+			i++
+		default:
+			return dir, args[i]
+		}
+	}
+	return dir, ""
 }
 
 // bareDirForURL derives the local bare-clone path for a remote clone URL.

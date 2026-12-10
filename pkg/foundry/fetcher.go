@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -107,11 +108,19 @@ func (f *Fetcher) MoldVersionReaderFor(ref *Reference) (MoldVersionReader, error
 	var mu sync.Mutex
 	cache := map[string]result{}
 
+	prefetched := false
+
 	return func(tag string) (string, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		if r, ok := cache[tag]; ok {
 			return r.version, r.found
+		}
+		if !prefetched {
+			// The resolver probes every candidate tag; in a partial clone
+			// each probe would otherwise lazily fetch one blob per tag.
+			prefetched = true
+			f.prefetchManifests(bareDir, ref.ReleasePrefix(), manifestPaths)
 		}
 		var r result
 		for _, manifestPath := range manifestPaths {
@@ -162,7 +171,11 @@ func (f *Fetcher) ensureBareClone(ref *Reference) error {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	out, err := f.git("clone", "--bare", ref.CloneURL(), tmp)
+	// Partial (blobless) clone: fetch every commit and tree but no file
+	// contents. Casting one mold from a foundry of thousands then downloads
+	// only that mold's blobs (see prefetchTree), not the whole repo's.
+	// Servers without filter support ignore the flag and send a full clone.
+	out, err := f.git("clone", "--bare", "--filter=blob:none", ref.CloneURL(), tmp)
 	if err != nil {
 		return fmt.Errorf("git clone --bare %s: %w\n%s", ref.CloneURL(), err, out)
 	}
@@ -190,10 +203,34 @@ func (f *Fetcher) checkoutVersion(ref *Reference, resolved *ResolvedVersion) err
 	bareDir := BareCloneDir(f.cacheDir, ref)
 	vDir := VersionDir(f.cacheDir, ref, resolved.Tag)
 
-	// Use git archive to extract files without a working tree.
-	out, err := f.git("-C", bareDir, "archive", "--format=tar", resolved.Tag)
+	// Archive only the subpath's tree (kept under its own path via --prefix),
+	// so a partial clone never needs blobs from the rest of the foundry.
+	sub, err := cleanSubpath(ref.Subpath)
 	if err != nil {
-		return fmt.Errorf("git archive %s: %w\n%s", resolved.Tag, err, out)
+		return err
+	}
+	treeish := resolved.Tag
+	args := []string{"-C", bareDir, "archive", "--format=tar"}
+	if sub != "" {
+		treeish = resolved.Tag + ":" + sub
+		args = append(args, "--prefix="+sub+"/")
+	}
+	args = append(args, treeish)
+
+	// Fetch the tree's missing blobs in one round trip up front. Left to
+	// itself git fetches them lazily, and its stderr would land in the
+	// combined output we parse as a tar stream.
+	f.prefetchTree(bareDir, treeish)
+
+	// Use git archive to extract files without a working tree.
+	out, err := f.git(args...)
+	if err != nil {
+		if sub != "" {
+			if _, verr := f.git("-C", bareDir, "rev-parse", "--verify", "--quiet", treeish+"^{tree}"); verr != nil {
+				return fmt.Errorf("subpath %q does not exist in %s@%s", ref.Subpath, ref.CacheKey(), resolved.Tag)
+			}
+		}
+		return fmt.Errorf("git archive %s: %w\n%s", treeish, err, out)
 	}
 
 	// An existing snapshot without the manifest we need is either a complete
@@ -268,4 +305,112 @@ func hasMoldManifestInDir(vDir, subpath string) bool {
 		root = filepath.Join(vDir, subpath)
 	}
 	return hasMoldManifest(root)
+}
+
+// cleanSubpath normalises a reference subpath to a slash-separated path
+// relative to the repo root ("" for none), refusing one that leaves it.
+func cleanSubpath(subpath string) (string, error) {
+	s := strings.Trim(strings.ReplaceAll(subpath, "\\", "/"), "/")
+	if s == "" {
+		return "", nil
+	}
+	s = path.Clean(s)
+	if s == "." {
+		return "", nil
+	}
+	if s == ".." || strings.HasPrefix(s, "../") {
+		return "", fmt.Errorf("subpath %q escapes version directory", subpath)
+	}
+	return s, nil
+}
+
+// prefetchBatch caps how many object IDs go on one fetch command line.
+const prefetchBatch = 500
+
+// isPartialClone reports whether bareDir is a partial clone whose missing
+// blobs are fetched on demand from origin. Clones made before ailloy used
+// --filter are full clones and need no prefetching.
+func (f *Fetcher) isPartialClone(bareDir string) bool {
+	out, err := f.git("-C", bareDir, "config", "--get", "remote.origin.promisor")
+	return err == nil && strings.TrimSpace(string(out)) == "true"
+}
+
+// prefetchTree fetches every blob under treeish that a partial clone lacks,
+// in batched round trips. It is best effort: on failure git falls back to
+// fetching objects lazily when they are read.
+func (f *Fetcher) prefetchTree(bareDir, treeish string) {
+	if !f.isPartialClone(bareDir) {
+		return
+	}
+	// --missing=print lists absent objects as "?<oid>" without fetching them.
+	out, err := f.git("-C", bareDir, "rev-list", "--objects", "--missing=print", treeish)
+	if err != nil {
+		return
+	}
+	var missing []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if oid, ok := strings.CutPrefix(strings.TrimSpace(line), "?"); ok && oid != "" {
+			missing = append(missing, oid)
+		}
+	}
+	f.fetchObjects(bareDir, missing)
+}
+
+// prefetchManifests fetches, in batched round trips, the package manifests
+// at every local tag the resolver will rank for releasePrefix, so the
+// per-tag `git show` probes read local objects. Best effort, like
+// prefetchTree.
+func (f *Fetcher) prefetchManifests(bareDir, releasePrefix string, manifestPaths []string) {
+	if !f.isPartialClone(bareDir) {
+		return
+	}
+	out, err := f.git("-C", bareDir, "for-each-ref", "refs/tags", "--format=%(refname:short)")
+	if err != nil {
+		return
+	}
+	local := map[string]string{}
+	for _, tag := range strings.Fields(string(out)) {
+		local[tag] = ""
+	}
+
+	seen := map[string]bool{}
+	var oids []string
+	for tag := range selectTagsForPrefix(local, releasePrefix) {
+		// ls-tree reads trees only, which a blobless clone always has.
+		args := append([]string{"-C", bareDir, "ls-tree", tag, "--"}, manifestPaths...)
+		lsOut, lsErr := f.git(args...)
+		if lsErr != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(lsOut), "\n") {
+			// "<mode> blob <oid>\t<path>"
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[1] == "blob" && !seen[fields[2]] {
+				seen[fields[2]] = true
+				oids = append(oids, fields[2])
+			}
+		}
+	}
+	if len(oids) == 0 {
+		return
+	}
+	// rev-list fails on an absent object without fetching it, so a clean
+	// exit means every manifest is already local and we skip the network.
+	check := append([]string{"-C", bareDir, "rev-list", "--objects", "--no-walk"}, oids...)
+	if _, err := f.git(check...); err == nil {
+		return
+	}
+	f.fetchObjects(bareDir, oids)
+}
+
+// fetchObjects fetches the given object IDs from origin into a partial clone,
+// mirroring the command git itself runs for a lazy fetch.
+func (f *Fetcher) fetchObjects(bareDir string, oids []string) {
+	for start := 0; start < len(oids); start += prefetchBatch {
+		end := min(start+prefetchBatch, len(oids))
+		args := []string{"-C", bareDir, "-c", "fetch.negotiationAlgorithm=noop", "fetch",
+			"--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+			"--filter=blob:none", "origin"}
+		_, _ = f.git(append(args, oids[start:end]...)...)
+	}
 }
