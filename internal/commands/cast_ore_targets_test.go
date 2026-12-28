@@ -3,6 +3,7 @@ package commands
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -152,12 +153,10 @@ func TestCastMold_OreTargetsHonorRequestedHarnesses(t *testing.T) {
 	}
 }
 
-// Given the same mold
-// When `ailloy serve` renders it for a request with targets: [codex]
-// Then the response holds only codex's agent from the ore
-func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
-	moldDir := writeTargetsOreMold(t)
-	t.Setenv("HOME", t.TempDir())
+// postServeCast sends body to a serve handler that accepts local molds and
+// returns the response, closed when the test ends.
+func postServeCast(t *testing.T, body string) *http.Response {
+	t.Helper()
 	h, err := server.New(server.Config{
 		Renderer: &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)},
 		Tokens:   []string{"tok"},
@@ -167,16 +166,26 @@ func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 
-	body := `{"mold":"` + moldDir + `","targets":["codex"]}`
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/cast", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// Given the same mold
+// When `ailloy serve` renders it for a request with targets: [codex]
+// Then the response holds only codex's agent from the ore
+func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
+	moldDir := writeTargetsOreMold(t)
+	t.Setenv("HOME", t.TempDir())
+
+	resp := postServeCast(t, `{"mold":"`+moldDir+`","targets":["codex"]}`)
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status = %d: %s", resp.StatusCode, b)
@@ -201,5 +210,30 @@ func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
 
 	if want := []string{".codex/agents/reviewer.toml"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("serve returned %v, want %v", got, want)
+	}
+}
+
+// Given the same mold
+// When `ailloy serve` renders it for a request naming an unknown target
+// Then the request fails with 422 and an error naming the ore and the target
+func TestServe_OreTargetsUnknownTargetIs422(t *testing.T) {
+	moldDir := writeTargetsOreMold(t)
+	t.Setenv("HOME", t.TempDir())
+
+	resp := postServeCast(t, `{"mold":"`+moldDir+`","targets":["nope"]}`)
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", resp.StatusCode, raw)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decoding %s: %v", raw, err)
+	}
+	for _, want := range []string{"resolving output files", `ore "fanout" output:`, `unknown agent target "nope"`} {
+		if !strings.Contains(body.Error, want) {
+			t.Errorf("error = %q, want it to contain %q", body.Error, want)
+		}
 	}
 }
