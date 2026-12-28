@@ -90,3 +90,17 @@ Review the diff for {{ .agent.current_target }}.
 		t.Error("INSTRUCTIONS.md source must not be installed at its identity path")
 	}
 }
+
+// writeMoldTree writes files, keyed by slash-separated path, under dir.
+func writeMoldTree(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

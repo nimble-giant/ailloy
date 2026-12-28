@@ -338,6 +338,35 @@ func TestServeRenderer_ResolvesIngotDependencies(t *testing.T) {
 	}
 }
 
+// A `targets:` entry expands for the requested harnesses, as in cast and
+// forge, not for every harness in the built-in registry.
+func TestServeRenderer_ExpandsTargetsForRequestedHarnesses(t *testing.T) {
+	moldDir := t.TempDir()
+	writeMoldTree(t, moldDir, map[string]string{
+		"mold.yaml":          "apiVersion: v1\nkind: mold\nname: fanout\nversion: 0.1.0\n",
+		"flux.yaml":          "output:\n  agents:\n    targets: agents\n",
+		"agents/reviewer.md": "Review for {{ .agent.current_target }}.\n",
+	})
+	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
+
+	res, err := r.Render(context.Background(), server.CastRequest{Mold: moldDir, Set: []string{"agent.targets=[codex]"}})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	files := filesByPath(res)
+	if got := string(files[".codex/agents/reviewer.toml"].Content); got != "Review for codex.\n" {
+		t.Errorf(".codex/agents/reviewer.toml = %q", got)
+	}
+	if len(files) != 1 {
+		paths := make([]string, 0, len(files))
+		for p := range files {
+			paths = append(paths, p)
+		}
+		t.Errorf("want only the codex agent, got %d files: %v", len(files), paths)
+	}
+}
+
 func TestServeRenderer_StopsOnCancelledContext(t *testing.T) {
 	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
 	ctx, cancel := context.WithCancel(context.Background())

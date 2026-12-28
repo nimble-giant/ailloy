@@ -98,7 +98,11 @@ func (r *serveRenderer) Render(ctx context.Context, req server.CastRequest) (*se
 	if ignore := mold.LoadIgnorePatterns(reader.FS(), manifest); len(ignore) > 0 {
 		resolveOpts = append(resolveOpts, mold.WithIgnorePatterns(ignore))
 	}
-	resolved, err := mold.ResolveFilesWithOreSources(flux["output"], reader.FS(), oreResolver.OreSources(), resolveOpts...)
+	output, err := mold.OutputFor(flux)
+	if err != nil {
+		return nil, server.Errorf(http.StatusUnprocessableEntity, "resolving output files: %v", err)
+	}
+	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), oreResolver.OreSources(), resolveOpts...)
 	if err != nil {
 		return nil, server.Errorf(http.StatusUnprocessableEntity, "resolving output files: %v", err)
 	}
