@@ -66,7 +66,7 @@ output:
 - One destination is produced per enabled harness that declares the surface. Harnesses that share a destination (`AGENTS.md`, `.agents/skills`) are **written once**.
 - A surface with an `ext` renames each file written under a directory (e.g. `.codex/agents/reviewer.toml`, `.github/agents/reviewer.agent.md`).
 - If no enabled harness declares the surface, the source is **skipped** (it is not installed at its own path).
-- `.github/` destinations that a built-in harness declares (Copilot's agents, prompts, skills and instructions) are cast without `--with-workflows`, because they are agent files you chose with `agent.targets`. Every other `.github/` destination still needs the flag: anything under `.github/workflows/`, a `dest` or `ext` that only a harness you add or override declares, and the files an ore's own `output:` `targets:` entries expand to.
+- `.github/` destinations that a built-in harness declares (Copilot's agents, prompts, skills and instructions) are cast without `--with-workflows`, because they are agent files you chose with `agent.targets`. That holds for the mold's own `targets:` entries and an ore's alike. Every other `.github/` destination still needs the flag: anything under `.github/workflows/`, a `dest` or `ext` that only a harness you add or override declares, and a plain mapping that is not a `targets:` entry.
 - An unknown target id is an error that lists the known ids.
 - An ore's own `output:` can use `targets:` entries too. They expand against the same targets, registry and `[claude]` default as the mold's own entries, in cast (transitive mold deps included), forge, recast and serve. `cast --claude-plugin` and `ailloy plugin` apply no ore output.
 

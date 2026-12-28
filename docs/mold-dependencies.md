@@ -97,8 +97,10 @@ to highest-precedence:
 ### `--with-workflows` cascades
 
 When the parent is cast with `--with-workflows`, every transitive in the
-graph also contributes its `.github/` files. Without the flag, no `.github/`
-files are emitted for parent or transitives.
+graph also contributes its `.github/` files. Without the flag, the only
+`.github/` files parent and transitives emit are the built-in harness files
+described in [agent targets](agent-targets.md), never anything under
+`.github/workflows/`.
 
 ## Lock & recast
 

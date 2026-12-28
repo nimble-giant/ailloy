@@ -406,6 +406,89 @@ func TestE2E_Recast_TransitiveDepOreOutputMatchesCast(t *testing.T) {
 	assertDepFiles("recast")
 }
 
+// Given a local mold that depends on a foundry mold whose own ore maps
+// agents and commands with `targets:`, for Copilot and a harness the
+// dependency adds with commands under .github/workflows
+// When the project is cast and recast without --with-workflows
+// Then the ore's Copilot agent is written and its workflow is not, and a
+// cast with --with-workflows writes both
+func TestE2E_TransitiveDepOreTargetsFollowWorkflowGate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e binary build is slow; skipping in -short mode")
+	}
+
+	env := setupRecastE2EEnv(t)
+	remote := map[string]string{
+		"dep/mold.yaml": "apiVersion: v1\nkind: mold\nname: e2e-dep\nversion: 1.1.0\ndependencies:\n  - ore: " + env.refString() + "//ore\n    version: ^1.0.0\n",
+		"dep/flux.yaml": gatedOreFlux + "output:\n  DEP.md: DEP.md\n",
+		"dep/DEP.md":    "dep\n",
+	}
+	for name, body := range gatedOreFiles {
+		remote["ore/"+name] = body
+	}
+	// The foundry fetcher only accepts a directory holding a mold.yaml or
+	// ingot.yaml, so a remote ore needs one beside its ore.yaml.
+	remote["ore/mold.yaml"] = "apiVersion: v1\nkind: mold\nname: fanout\nversion: 1.1.0\n"
+	remote["ore/ore.yaml"] = "apiVersion: v1\nkind: ore\nname: fanout\nversion: 1.1.0\n"
+	for p, body := range remote {
+		full := filepath.Join(env.repoDir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.commitAndTag(t, "dep mold and its gated ore", "v1.1.0")
+
+	rootDir := t.TempDir()
+	rootYAML := "apiVersion: v1\nkind: mold\nname: e2e-root\nversion: 0.1.0\ndependencies:\n  - mold: " + env.refString() + "//dep\n    version: ^1.0.0\n"
+	if err := os.WriteFile(filepath.Join(rootDir, "mold.yaml"), []byte(rootYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agent := ".github/agents/reviewer.agent.md"
+
+	assertDepFiles := func(stage, project string, want []string) {
+		t.Helper()
+		if got := writtenFiles(t, project); !reflect.DeepEqual(got, want) {
+			t.Errorf("after %s the project holds %v, want %v", stage, got, want)
+		}
+		if got, _ := os.ReadFile(filepath.Join(project, agent)); string(got) != "agent for copilot\n" {
+			t.Errorf("after %s the ore's Copilot agent reads %q, want %q", stage, got, "agent for copilot\n")
+		}
+		manifest, err := foundry.ReadInstalledManifest(filepath.Join(project, ".ailloy", "installed.yaml"))
+		if err != nil {
+			t.Fatalf("after %s: read manifest: %v", stage, err)
+		}
+		entry := manifest.FindBySource(env.refString(), "dep")
+		if entry == nil {
+			t.Fatalf("after %s: no installed entry for the dep mold: %+v", stage, manifest.Molds)
+		}
+		recorded := append([]string(nil), entry.Files...)
+		sort.Strings(recorded)
+		if !reflect.DeepEqual(recorded, want) {
+			t.Errorf("after %s the dep's installed files are %v, want %v", stage, recorded, want)
+		}
+	}
+
+	project := t.TempDir()
+	if out, err := env.run(t, project, "cast", rootDir); err != nil {
+		t.Fatalf("cast failed: %v\n%s", err, out)
+	}
+	assertDepFiles("cast", project, []string{agent, "DEP.md"})
+
+	if out, err := env.run(t, project, "recast", "--set", "e2e.recast=1"); err != nil {
+		t.Fatalf("recast failed: %v\n%s", err, out)
+	}
+	assertDepFiles("recast", project, []string{agent, "DEP.md"})
+
+	withWorkflows := t.TempDir()
+	if out, err := env.run(t, withWorkflows, "cast", "--with-workflows", rootDir); err != nil {
+		t.Fatalf("cast --with-workflows failed: %v\n%s", err, out)
+	}
+	assertDepFiles("cast --with-workflows", withWorkflows, []string{agent, ".github/workflows/deploy.yml", "DEP.md"})
+}
+
 // TestE2E_Recast_PartialFailureExitsNonZero is intentionally stubbed.
 //
 // The happy-path harness above uses a single synthetic remote per test; to

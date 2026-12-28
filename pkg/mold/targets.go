@@ -64,9 +64,9 @@ func TargetsFor(flux map[string]any) Targets {
 	return Targets{flux: flux, resolved: true}
 }
 
-func (t Targets) expand(output any, tag bool) (any, error) {
+func (t Targets) expand(output any) (any, error) {
 	if t.resolved {
-		return expandTargetOutputs(output, t.flux, tag)
+		return ExpandTargetOutputs(output, t.flux)
 	}
 	m, ok := output.(map[string]any)
 	if !ok {
@@ -103,10 +103,6 @@ func (t Targets) expand(output any, tag bool) (any, error) {
 //
 // Non-map output values and entries without `targets` pass through unchanged.
 func ExpandTargetOutputs(output any, flux map[string]any) (any, error) {
-	return expandTargetOutputs(output, flux, flux != nil)
-}
-
-func expandTargetOutputs(output any, flux map[string]any, tag bool) (any, error) {
 	m, ok := output.(map[string]any)
 	if !ok || !hasTargetsEntry(m) {
 		return output, nil
@@ -124,7 +120,7 @@ func expandTargetOutputs(output any, flux map[string]any, tag bool) (any, error)
 			out[src] = val
 			continue
 		}
-		expanded, err := expandTargetEntry(entry, registry, targets, tag)
+		expanded, err := expandTargetEntry(entry, registry, targets, flux != nil)
 		if err != nil {
 			return nil, fmt.Errorf("output key %q: %w", src, err)
 		}

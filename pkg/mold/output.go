@@ -104,8 +104,9 @@ func ResolveFiles(output any, moldFS fs.FS, opts ...ResolveOption) ([]ResolvedFi
 		resolved, err = resolveIdentity(moldFS)
 	} else {
 		// Callers that render expand `targets:` entries with their flux
-		// first (OutputFor); this pass covers callers that only need source
-		// paths and is a no-op for already-expanded output.
+		// first (OutputFor, and ResolveFilesWithOreSources for ore output);
+		// this pass covers callers that only need source paths and is a
+		// no-op for already-expanded output.
 		output, err = ExpandTargetOutputs(output, nil)
 		if err != nil {
 			return nil, fmt.Errorf("parsing output mapping: %w", err)
