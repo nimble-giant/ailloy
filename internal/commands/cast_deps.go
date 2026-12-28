@@ -175,7 +175,7 @@ func castTransitiveDepsWith(fetcher depFetcher, rootResult *foundry.ResolveResul
 
 		var filesToCast []mold.ResolvedFile
 		for _, rf := range resolved {
-			if !withWorkflows && strings.HasPrefix(rf.DestPath, ".github/") {
+			if !withWorkflows && rf.WorkflowGated() {
 				continue
 			}
 			if destPrefix != "" {

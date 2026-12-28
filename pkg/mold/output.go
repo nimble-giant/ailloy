@@ -46,11 +46,12 @@ type dirMapping struct {
 
 // fileMapping represents a normalized single-file output mapping.
 type fileMapping struct {
-	src      string // source file path in the mold fs
-	dest     string // destination file path
-	process  bool
-	set      map[string]any
-	strategy string
+	src         string // source file path in the mold fs
+	dest        string // destination file path
+	process     bool
+	set         map[string]any
+	strategy    string
+	agentTarget bool
 }
 
 // resolveConfig holds configuration for ResolveFiles.
@@ -271,11 +272,12 @@ func parseMapOutput(m map[string]any, moldFS fs.FS) ([]dirMapping, []fileMapping
 				dirs = append(dirs, dirMapping{src: src, target: target})
 			} else {
 				files = append(files, fileMapping{
-					src:      src,
-					dest:     target.Dest,
-					process:  target.ShouldProcess(),
-					set:      target.Set,
-					strategy: target.Strategy,
+					src:         src,
+					dest:        target.Dest,
+					process:     target.ShouldProcess(),
+					set:         target.Set,
+					strategy:    target.Strategy,
+					agentTarget: target.AgentTarget,
 				})
 			}
 		}
@@ -402,6 +404,7 @@ func parseTargetMap(v map[string]any) (OutputTarget, error) {
 	if _, ok := v["targets"]; ok {
 		return t, fmt.Errorf("targets entry was not expanded")
 	}
+	_, t.AgentTarget = v[agentTargetKey].(agentTargetTag)
 	if from, ok := v["from"]; ok {
 		f, ok := from.(string)
 		if !ok {
@@ -436,11 +439,12 @@ func resolveFromMappings(dirs []dirMapping, files []fileMapping, moldFS fs.FS) (
 			if overrides, ok := fileOverrides[p]; ok {
 				for _, fo := range overrides {
 					resolved = append(resolved, ResolvedFile{
-						SrcPath:  p,
-						DestPath: fo.dest,
-						Process:  fo.process,
-						Set:      fo.set,
-						Strategy: fo.strategy,
+						SrcPath:     p,
+						DestPath:    fo.dest,
+						Process:     fo.process,
+						Set:         fo.set,
+						Strategy:    fo.strategy,
+						AgentTarget: fo.agentTarget,
 					})
 				}
 				delete(fileOverrides, p) // consumed
@@ -456,11 +460,12 @@ func resolveFromMappings(dirs []dirMapping, files []fileMapping, moldFS fs.FS) (
 			}
 
 			resolved = append(resolved, ResolvedFile{
-				SrcPath:  p,
-				DestPath: destPath,
-				Process:  dm.target.ShouldProcess(),
-				Set:      dm.target.Set,
-				Strategy: dm.target.Strategy,
+				SrcPath:     p,
+				DestPath:    destPath,
+				Process:     dm.target.ShouldProcess(),
+				Set:         dm.target.Set,
+				Strategy:    dm.target.Strategy,
+				AgentTarget: dm.target.AgentTarget,
 			})
 			return nil
 		})
@@ -477,11 +482,12 @@ func resolveFromMappings(dirs []dirMapping, files []fileMapping, moldFS fs.FS) (
 		}
 		for _, f := range overrides {
 			resolved = append(resolved, ResolvedFile{
-				SrcPath:  f.src,
-				DestPath: f.dest,
-				Process:  f.process,
-				Set:      f.set,
-				Strategy: f.strategy,
+				SrcPath:     f.src,
+				DestPath:    f.dest,
+				Process:     f.process,
+				Set:         f.set,
+				Strategy:    f.strategy,
+				AgentTarget: f.agentTarget,
 			})
 		}
 	}

@@ -62,6 +62,7 @@ func TestExpandTargetOutputs_FansOutPerHarness(t *testing.T) {
 				"agent.format":          "markdown",
 				"agent.targets":         []any{"claude", "codex"},
 			},
+			agentTargetKey: agentTargetTag{},
 		},
 		map[string]any{
 			"dest": ".codex/agents",
@@ -72,6 +73,7 @@ func TestExpandTargetOutputs_FansOutPerHarness(t *testing.T) {
 				"agent.format":          "codex-toml",
 				"agent.targets":         []any{"claude", "codex"},
 			},
+			agentTargetKey: agentTargetTag{},
 		},
 	}
 	if !reflect.DeepEqual(got.(map[string]any)["agents"], want) {
@@ -239,6 +241,81 @@ func TestResolveFiles_ExpandsTargetsWithoutFlux(t *testing.T) {
 	}
 	if len(files) == 0 {
 		t.Fatal("want agents/a.md resolved")
+	}
+}
+
+func TestResolveFiles_WorkflowGateSparesHarnessFiles(t *testing.T) {
+	// Given a harness whose surfaces live under .github/, one of them under
+	// .github/workflows/, next to the mold's own .github/ mapping
+	flux := map[string]any{"ore": map[string]any{"agent_targets": map[string]any{
+		"enabled": true,
+		"targets": []any{"claude", "hub"},
+		"harnesses": map[string]any{
+			"claude": map[string]any{"agents": ".claude/agents"},
+			"hub": map[string]any{
+				"instructions": ".github/hub-instructions.md",
+				"agents":       map[string]any{"dest": ".github/agents", "ext": ".agent.md"},
+				"commands":     ".github/workflows",
+				"rules":        ".github/hub-rules.md",
+			},
+		},
+	}}}
+	fsys := fstest.MapFS{
+		"INSTRUCTIONS.md":     &fstest.MapFile{Data: []byte("x")},
+		"agents/reviewer.md":  &fstest.MapFile{Data: []byte("x")},
+		"commands/deploy.yml": &fstest.MapFile{Data: []byte("x")},
+		"templates/bug.md":    &fstest.MapFile{Data: []byte("x")},
+		"templates/rules.md":  &fstest.MapFile{Data: []byte("x")},
+	}
+	output := map[string]any{
+		"INSTRUCTIONS.md":    map[string]any{"targets": "instructions"},
+		"agents":             map[string]any{"targets": "agents"},
+		"commands":           map[string]any{"targets": "commands"},
+		"templates":          ".github/ISSUE_TEMPLATE",
+		"templates/rules.md": map[string]any{"targets": "rules"},
+	}
+	expanded, err := ExpandTargetOutputs(output, flux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When resolved
+	files, err := ResolveFiles(expanded, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only the harness's non-workflow files escape the workflow gate
+	gated := map[string]bool{}
+	for _, f := range files {
+		gated[f.DestPath] = f.WorkflowGated()
+	}
+	want := map[string]bool{
+		".claude/agents/reviewer.md":       false,
+		".github/hub-instructions.md":      false,
+		".github/agents/reviewer.agent.md": false,
+		".github/hub-rules.md":             false,
+		".github/workflows/deploy.yml":     true,
+		".github/ISSUE_TEMPLATE/bug.md":    true,
+	}
+	if !reflect.DeepEqual(gated, want) {
+		t.Errorf("WorkflowGated by dest = %v, want %v", gated, want)
+	}
+}
+
+func TestResolveFiles_YAMLCannotForgeAgentTargetTag(t *testing.T) {
+	// Given a mold that writes the tag key into its own output YAML
+	fsys := fstest.MapFS{"agents/reviewer.md": &fstest.MapFile{Data: []byte("x")}}
+	output := map[string]any{"agents": map[string]any{"dest": ".github/agents", agentTargetKey: true}}
+
+	files, err := ResolveFiles(output, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the file is not treated as a harness file and stays gated
+	if len(files) != 1 || files[0].AgentTarget || !files[0].WorkflowGated() {
+		t.Errorf("files = %+v, want one gated non-harness file", files)
 	}
 }
 

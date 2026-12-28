@@ -5,6 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/nimble-giant/ailloy/pkg/blanks"
+	"github.com/nimble-giant/ailloy/pkg/foundry"
+	"github.com/nimble-giant/ailloy/pkg/mold"
 )
 
 // TestCastMold_TargetsFanOut is the acceptance test for agent-target
@@ -103,4 +108,108 @@ func writeMoldTree(t *testing.T, dir string, files map[string]string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func fileExistsIn(root string) func(rel string) bool {
+	return func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+		return err == nil
+	}
+}
+
+// copilotMold sends agents/ and INSTRUCTIONS.md to Copilot, whose native
+// paths are under .github/, next to an ordinary .github/workflows mapping.
+var copilotMold = map[string]string{
+	"mold.yaml": "apiVersion: v1\nkind: mold\nname: copilot-demo\nversion: 0.1.0\n",
+	"flux.yaml": `agent:
+  targets: [copilot]
+output:
+  agents:
+    targets: agents
+  INSTRUCTIONS.md:
+    targets: instructions
+  workflows: .github/workflows
+`,
+	"agents/reviewer.md": "Review for {{ .agent.current_target }}.\n",
+	"INSTRUCTIONS.md":    "# Instructions\n",
+	"workflows/ci.yml":   "name: ci\n",
+}
+
+// assertCopilotWithoutWorkflows checks a copilotMold render made without
+// workflows enabled: Copilot's harness files are there, the workflow is not.
+func assertCopilotWithoutWorkflows(t *testing.T, exists func(rel string) bool) {
+	t.Helper()
+	for _, rel := range []string{".github/agents/reviewer.agent.md", ".github/copilot-instructions.md"} {
+		if !exists(rel) {
+			t.Errorf("%s missing without workflows enabled", rel)
+		}
+	}
+	if exists(".github/workflows/ci.yml") {
+		t.Error(".github/workflows/ci.yml written without workflows enabled")
+	}
+}
+
+// Copilot reads its agents and instructions from .github/. Those are agent
+// files the user picked with agent.targets, not workflows, so they install
+// without --with-workflows while the mold's workflows are still held back.
+func TestCastMold_CopilotTargetsPassWorkflowGate(t *testing.T) {
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+	t.Setenv("HOME", t.TempDir())
+	moldDir := filepath.Join(t.TempDir(), "mold")
+	writeMoldTree(t, moldDir, copilotMold)
+
+	if _, err := CastMold(t.Context(), moldDir, CastOptions{}); err != nil {
+		t.Fatalf("CastMold: %v", err)
+	}
+	assertCopilotWithoutWorkflows(t, fileExistsIn(projectDir))
+}
+
+func TestCastProject_CopilotTargetsPassWorkflowGate(t *testing.T) {
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+	t.Setenv("HOME", t.TempDir())
+	moldDir := filepath.Join(t.TempDir(), "mold")
+	writeMoldTree(t, moldDir, copilotMold)
+	reader, err := blanks.NewMoldReaderFromPath(moldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withWorkflows = false
+
+	if err := castProject(reader, ""); err != nil {
+		t.Fatalf("castProject: %v", err)
+	}
+	assertCopilotWithoutWorkflows(t, fileExistsIn(projectDir))
+}
+
+func TestCastTransitiveDeps_CopilotTargetsPassWorkflowGate(t *testing.T) {
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+	t.Setenv("HOME", t.TempDir())
+	withWorkflows = false
+
+	leafFS := fstest.MapFS{}
+	for name, body := range copilotMold {
+		leafFS[name] = &fstest.MapFile{Data: []byte(body)}
+	}
+	fetcher := newFakeDepFetcher()
+	fetcher.addMold("github.com/x/leaf", "1.0.0", &moldFixture{
+		mold: &mold.Mold{APIVersion: "v1", Kind: "mold", Name: "copilot-demo", Version: "1.0.0"},
+		fs:   leafFS,
+	})
+	root := &mold.Mold{
+		APIVersion: "v1", Kind: "mold", Name: "root", Version: "1.0.0",
+		Dependencies: []mold.Dependency{{Mold: "github.com/x/leaf", Version: "^1.0.0"}},
+	}
+	rootRef, err := foundry.ParseReference("github.com/x/root@1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootResult := &foundry.ResolveResult{Ref: rootRef, Resolved: foundry.ResolvedVersion{Tag: "v1.0.0", Commit: "sha-root"}}
+
+	if err := castTransitiveDepsWith(fetcher, rootResult, root, map[string]any{}, ""); err != nil {
+		t.Fatalf("castTransitiveDepsWith: %v", err)
+	}
+	assertCopilotWithoutWorkflows(t, fileExistsIn(projectDir))
 }

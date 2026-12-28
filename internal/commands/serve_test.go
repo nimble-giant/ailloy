@@ -367,6 +367,24 @@ func TestServeRenderer_ExpandsTargetsForRequestedHarnesses(t *testing.T) {
 	}
 }
 
+// As in cast, Copilot's .github/ harness files come back without
+// with_workflows and the mold's workflows do not.
+func TestServeRenderer_CopilotTargetsPassWorkflowGate(t *testing.T) {
+	moldDir := t.TempDir()
+	writeMoldTree(t, moldDir, copilotMold)
+	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
+
+	res, err := r.Render(context.Background(), server.CastRequest{Mold: moldDir})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	files := filesByPath(res)
+	assertCopilotWithoutWorkflows(t, func(rel string) bool {
+		_, ok := files[rel]
+		return ok
+	})
+}
+
 func TestServeRenderer_StopsOnCancelledContext(t *testing.T) {
 	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
 	ctx, cancel := context.WithCancel(context.Background())

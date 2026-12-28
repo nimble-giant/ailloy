@@ -466,7 +466,7 @@ func castProject(reader *blanks.MoldReader, source string) error {
 	// Filter out workflow files unless --with-workflows is set.
 	var filesToCast []mold.ResolvedFile
 	for _, rf := range resolved {
-		if !withWorkflows && strings.HasPrefix(rf.DestPath, ".github/") {
+		if !withWorkflows && rf.WorkflowGated() {
 			continue
 		}
 		// Prefix dest paths for global installs.

@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/nimble-giant/ailloy/pkg/blanks"
 	"github.com/nimble-giant/ailloy/pkg/foundry"
@@ -151,7 +150,7 @@ func CastMold(_ context.Context, ref string, opts CastOptions) (CastResult, erro
 
 	var filesToCast []mold.ResolvedFile
 	for _, rf := range resolved {
-		if !opts.WithWorkflows && strings.HasPrefix(rf.DestPath, ".github/") {
+		if !opts.WithWorkflows && rf.WorkflowGated() {
 			continue
 		}
 		if destPrefix != "" {
