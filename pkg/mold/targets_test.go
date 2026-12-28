@@ -266,10 +266,16 @@ func TestResolveFiles_WorkflowGateSparesBuiltinHarnessFiles(t *testing.T) {
 	// .github/ mapping
 	flux := map[string]any{"ore": map[string]any{"agent_targets": map[string]any{
 		"enabled": true,
-		"targets": []any{"claude", "copilot", "hub"},
+		"targets": []any{"claude", "copilot", "hub", "xk"},
 		"harnesses": map[string]any{
-			"claude":  map[string]any{"agents": ".claude/agents"},
-			"copilot": map[string]any{"instructions": ".github/copilot-instructions.md"},
+			"claude": map[string]any{"agents": ".claude/agents"},
+			"copilot": map[string]any{
+				"instructions": ".github/copilot-instructions.md",
+				// A built-in id overridden to a dest that only starts with a
+				// built-in one: neither counts, only an exact built-in dest+ext.
+				"skills": ".github/skills/../copilot-actions",
+			},
+			"xk": map[string]any{"agents": ".github/skills"}, // Copilot's skills dest, under agents
 			"hub": map[string]any{
 				"instructions": ".github/hub-instructions.md",
 				"agents":       map[string]any{"dest": ".github/agents", "ext": ".agent.md"},
@@ -313,14 +319,16 @@ func TestResolveFiles_WorkflowGateSparesBuiltinHarnessFiles(t *testing.T) {
 		gated[f.DestPath] = f.WorkflowGated()
 	}
 	want := map[string]bool{
-		".claude/agents/reviewer.md":       false,
-		".github/agents/reviewer.agent.md": false,
-		".github/copilot-instructions.md":  false,
-		".github/hub-instructions.md":      true,
-		".github/instructions/style.md":    true,
-		".github/actions/setup/action.yml": true,
-		".github/workflows/deploy.yml":     true,
-		".github/ISSUE_TEMPLATE/bug.md":    true,
+		".claude/agents/reviewer.md":               false,
+		".github/agents/reviewer.agent.md":         false,
+		".github/copilot-instructions.md":          false,
+		".github/hub-instructions.md":              true,
+		".github/instructions/style.md":            true,
+		".github/actions/setup/action.yml":         true,
+		".github/workflows/deploy.yml":             true,
+		".github/ISSUE_TEMPLATE/bug.md":            true,
+		".github/copilot-actions/setup/action.yml": true,
+		".github/skills/reviewer.md":               true,
 	}
 	if !reflect.DeepEqual(gated, want) {
 		t.Errorf("WorkflowGated by dest = %v, want %v", gated, want)

@@ -340,13 +340,15 @@ func TestServeRenderer_ResolvesIngotDependencies(t *testing.T) {
 
 // A `targets:` entry expands for the requested harnesses, as in cast and
 // forge, not for every harness in the built-in registry.
+var fanoutAgentsMold = map[string]string{
+	"mold.yaml":          "apiVersion: v1\nkind: mold\nname: fanout\nversion: 0.1.0\n",
+	"flux.yaml":          "output:\n  agents:\n    targets: agents\n",
+	"agents/reviewer.md": "Review for {{ .agent.current_target }}.\n",
+}
+
 func TestServeRenderer_ExpandsTargetsForRequestedHarnesses(t *testing.T) {
 	moldDir := t.TempDir()
-	writeMoldTree(t, moldDir, map[string]string{
-		"mold.yaml":          "apiVersion: v1\nkind: mold\nname: fanout\nversion: 0.1.0\n",
-		"flux.yaml":          "output:\n  agents:\n    targets: agents\n",
-		"agents/reviewer.md": "Review for {{ .agent.current_target }}.\n",
-	})
+	writeMoldTree(t, moldDir, fanoutAgentsMold)
 	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
 
 	res, err := r.Render(context.Background(), server.CastRequest{Mold: moldDir, Set: []string{"agent.targets=[codex]"}})
@@ -364,6 +366,22 @@ func TestServeRenderer_ExpandsTargetsForRequestedHarnesses(t *testing.T) {
 			paths = append(paths, p)
 		}
 		t.Errorf("want only the codex agent, got %d files: %v", len(files), paths)
+	}
+}
+
+func TestServeRenderer_UnknownTargetIs422(t *testing.T) {
+	moldDir := t.TempDir()
+	writeMoldTree(t, moldDir, fanoutAgentsMold)
+	r := &serveRenderer{allowLocal: true, logger: log.New(io.Discard, "", 0)}
+
+	_, err := r.Render(context.Background(), server.CastRequest{Mold: moldDir, Set: []string{"agent.targets=[nope]"}})
+
+	var he *server.Error
+	if !errors.As(err, &he) || he.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("err = %v, want a 422 server.Error", err)
+	}
+	if !strings.Contains(err.Error(), `unknown agent target "nope"`) {
+		t.Errorf("err = %v, want it to name the unknown target", err)
 	}
 }
 
