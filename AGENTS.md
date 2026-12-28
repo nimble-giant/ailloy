@@ -10,6 +10,8 @@ Ailloy is the package manager for AI instructions. This project uses Ailloy blan
 
 **Standing rule: keep `features.md` current.** Whenever you add a feature, or introduce or change a behavior or user expectation, update `features.md` in the SAME change. Every claim in it must be backed by the actual code. Treat it as part of the definition of done.
 
+CI enforces this: the `Features Contract` workflow fails a PR that changes non-test Go files under `pkg/` or `internal/commands/` without touching `features.md` (`scripts/check-features-contract.sh`). Add the `no-features-change` label to skip it for refactors and internal-only changes.
+
 ## Available Commands
 
 The following command blanks are available in the `.claude/commands/` directory:

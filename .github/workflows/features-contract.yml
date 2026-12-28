@@ -1,0 +1,30 @@
+name: Features Contract
+
+# Separate from ci.yml so that adding or removing the opt-out label re-runs
+# only this check, not the build matrix.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  features-contract:
+    name: features.md updated
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.pull_request.labels.*.name, 'no-features-change')"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Test the check
+        run: scripts/check-features-contract_test.sh
+
+      - name: Require features.md with behavior changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git diff --name-only "$BASE_SHA...$HEAD_SHA" | scripts/check-features-contract.sh
