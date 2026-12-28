@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.45](https://github.com/nimble-giant/ailloy/compare/v0.6.44...v0.6.45) (2026-12-28)
+
+
+### Bug Fixes
+
+* apply a transitive dep's ores on cast as recast does ([214de75](https://github.com/nimble-giant/ailloy/commit/214de759c72743684e627fa63450667f3df7729d))
+* expand `targets:` entries for the requested harnesses in serve ([76cc356](https://github.com/nimble-giant/ailloy/commit/76cc356734a4ead94f9c7416e19a42f308066808))
+* expand ore targets entries for the requested harnesses only ([ed5cc80](https://github.com/nimble-giant/ailloy/commit/ed5cc801fb55e17f92c9954f67af7c9153342a6c))
+* keep a mold's inline flux schema once an ore is installed ([aef533c](https://github.com/nimble-giant/ailloy/commit/aef533c1265bbad2688e9f7c1a8959201edbfcb1))
+* let an ore's built-in harness files skip the workflow gate ([911c407](https://github.com/nimble-giant/ailloy/commit/911c407fc2897865d9e7e49a81ea5ff600ba3c08))
+* lift the workflow gate only for built-in harness files (review ai-oedpo) ([c9ee3a9](https://github.com/nimble-giant/ailloy/commit/c9ee3a9233867d6035238d2d7cfa62670fc103af))
+* stop the workflow gate from dropping Copilot's .github/ files ([5460b84](https://github.com/nimble-giant/ailloy/commit/5460b8455a8535e3deae344e2dd7b7c6e8993ca7))
+
 ## [0.6.44](https://github.com/nimble-giant/ailloy/compare/v0.6.43...v0.6.44) (2026-12-28)
 
 
