@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -178,14 +179,10 @@ func postServeCast(t *testing.T, body string) *http.Response {
 	return resp
 }
 
-// Given the same mold
-// When `ailloy serve` renders it for a request with targets: [codex]
-// Then the response holds only codex's agent from the ore
-func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
-	moldDir := writeTargetsOreMold(t)
-	t.Setenv("HOME", t.TempDir())
-
-	resp := postServeCast(t, `{"mold":"`+moldDir+`","targets":["codex"]}`)
+// servedFiles checks that a serve response is 200 and returns the sorted
+// names in its tar.gz body.
+func servedFiles(t *testing.T, resp *http.Response) []string {
+	t.Helper()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status = %d: %s", resp.StatusCode, b)
@@ -207,8 +204,18 @@ func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
 		got = append(got, hdr.Name)
 	}
 	sort.Strings(got)
+	return got
+}
 
-	if want := []string{".codex/agents/reviewer.toml"}; !reflect.DeepEqual(got, want) {
+// Given the same mold
+// When `ailloy serve` renders it for a request with targets: [codex]
+// Then the response holds only codex's agent from the ore
+func TestServe_OreTargetsHonorRequestTargets(t *testing.T) {
+	moldDir := writeTargetsOreMold(t)
+	t.Setenv("HOME", t.TempDir())
+
+	resp := postServeCast(t, `{"mold":"`+moldDir+`","targets":["codex"]}`)
+	if got, want := servedFiles(t, resp), []string{".codex/agents/reviewer.toml"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("serve returned %v, want %v", got, want)
 	}
 }
@@ -234,6 +241,100 @@ func TestServe_OreTargetsUnknownTargetIs422(t *testing.T) {
 	for _, want := range []string{"resolving output files", `ore "fanout" output:`, `unknown agent target "nope"`} {
 		if !strings.Contains(body.Error, want) {
 			t.Errorf("error = %q, want it to contain %q", body.Error, want)
+		}
+	}
+}
+
+// gatedOreFlux selects Copilot plus a "ci" harness that puts commands under
+// .github/workflows. The registry it sets replaces the built-in one, so it
+// restates Copilot's built-in agents surface.
+const gatedOreFlux = `agent:
+  targets: [copilot, ci]
+ore:
+  agent_targets:
+    harnesses:
+      copilot:
+        agents: {dest: .github/agents, ext: .agent.md}
+      ci:
+        commands: .github/workflows
+`
+
+// gatedOreFiles is an ore that maps blanks/agents and blanks/commands with
+// `targets:`; under gatedOreFlux they land in .github/agents and
+// .github/workflows.
+var gatedOreFiles = map[string]string{
+	"ore.yaml":                   "apiVersion: v1\nkind: ore\nname: fanout\nversion: 1.0.0\n",
+	"flux.schema.yaml":           "- name: enabled\n  type: bool\n",
+	"flux.yaml":                  "enabled: true\noutput:\n  blanks/agents:\n    targets: agents\n  blanks/commands:\n    targets: commands\n",
+	"blanks/agents/reviewer.md":  "agent for {{ .agent.current_target }}\n",
+	"blanks/commands/deploy.yml": "name: deploy\n",
+}
+
+// writeGatedOreMold writes a consumer mold with gatedOreFlux whose only
+// content comes from a local gatedOreFiles ore, and returns its directory.
+func writeGatedOreMold(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	oreDir := filepath.Join(root, "ore")
+	writeMoldTree(t, oreDir, gatedOreFiles)
+	moldDir := filepath.Join(root, "mold")
+	writeMoldTree(t, moldDir, map[string]string{
+		"mold.yaml": "apiVersion: v1\nkind: mold\nname: gated-consumer\nversion: 0.1.0\ndependencies:\n  - ore: " + oreDir + "\n    version: 1.0.0\n",
+		"flux.yaml": gatedOreFlux,
+	})
+	return moldDir
+}
+
+// Given a mold whose ore maps agents and commands with `targets:`, for
+// Copilot and a harness the mold adds with commands under .github/workflows
+// When cast, CastMold and serve render it
+// Then without workflows enabled only the ore's Copilot agent is written, as
+// for the mold's own `targets:` files; with them enabled its workflow is too
+func TestOreTargets_FollowWorkflowGateOnEveryCastPath(t *testing.T) {
+	agent, workflow := ".github/agents/reviewer.agent.md", ".github/workflows/deploy.yml"
+	renders := map[string]func(t *testing.T, moldDir string, workflows bool) []string{
+		"cast": func(t *testing.T, moldDir string, workflows bool) []string {
+			projectDir := t.TempDir()
+			t.Chdir(projectDir)
+			withWorkflows = workflows
+			t.Cleanup(func() { withWorkflows = false })
+			reader, err := blanks.NewMoldReaderFromPath(moldDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := castProject(reader, ""); err != nil {
+				t.Fatalf("castProject: %v", err)
+			}
+			return writtenFiles(t, projectDir)
+		},
+		"CastMold": func(t *testing.T, moldDir string, workflows bool) []string {
+			projectDir := t.TempDir()
+			t.Chdir(projectDir)
+			if _, err := CastMold(t.Context(), moldDir, CastOptions{WithWorkflows: workflows}); err != nil {
+				t.Fatalf("CastMold: %v", err)
+			}
+			return writtenFiles(t, projectDir)
+		},
+		"serve": func(t *testing.T, moldDir string, workflows bool) []string {
+			body := `{"mold":"` + moldDir + `"}`
+			if workflows {
+				body = `{"mold":"` + moldDir + `","with_workflows":true}`
+			}
+			return servedFiles(t, postServeCast(t, body))
+		},
+	}
+	for name, render := range renders {
+		for _, workflows := range []bool{false, true} {
+			t.Run(name+"/with_workflows="+strconv.FormatBool(workflows), func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				want := []string{agent}
+				if workflows {
+					want = []string{agent, workflow}
+				}
+				if got := render(t, writeGatedOreMold(t), workflows); !reflect.DeepEqual(got, want) {
+					t.Errorf("wrote %v, want %v", got, want)
+				}
+			})
 		}
 	}
 }

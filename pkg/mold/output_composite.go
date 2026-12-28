@@ -27,21 +27,21 @@ type OreSource struct {
 // bytes downstream.
 //
 // Every `targets:` entry, the consumer's and each ore's alike, expands
-// against targets, so an ore follows the same requested harnesses and
-// default as the mold's own entries. Only the consumer's expansions are
-// tagged as agent targets, so an ore's own files stay behind the workflow
-// gate.
+// against targets, so an ore follows the same requested harnesses, default
+// and workflow-gate rule as the mold's own entries: a file at a requested
+// built-in harness's dest and ext for that surface is tagged as an agent
+// target (ResolvedFile.AgentTarget), whichever side declared it.
 //
 // `output` may be nil (mold-only auto-discovery, identical to ResolveFiles).
-// `oreSources` may be nil/empty — in that case this function reduces to a
-// thin wrapper around ResolveFiles.
+// `oreSources` may be nil/empty; then this is ResolveFiles on `output`
+// expanded against targets.
 func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource, targets Targets, opts ...ResolveOption) ([]ResolvedFile, error) {
 	oreByNS := make(map[string]OreSource, len(oreSources))
 	for _, s := range oreSources {
 		oreByNS[s.Namespace] = s
 	}
 
-	output, err := targets.expand(output, true)
+	output, err := targets.expand(output)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource
 		if len(src.Output) == 0 {
 			continue
 		}
-		expanded, err := targets.expand(src.Output, false)
+		expanded, err := targets.expand(src.Output)
 		if err != nil {
 			return nil, fmt.Errorf("ore %q output: %w", src.Namespace, err)
 		}

@@ -335,45 +335,83 @@ func TestResolveFiles_WorkflowGateSparesBuiltinHarnessFiles(t *testing.T) {
 	}
 }
 
-func TestResolveFilesWithOreSources_OreTargetsStayWorkflowGated(t *testing.T) {
-	// Given a cast for claude and copilot, and an ore whose own output fans
-	// its agents out with `targets:`
-	flux := map[string]any{
-		"agent":  map[string]any{"targets": []any{"claude", "copilot"}},
-		"output": map[string]any{"agents": map[string]any{"targets": "agents"}},
-	}
-	output, err := OutputFor(flux)
-	if err != nil {
-		t.Fatal(err)
-	}
-	moldFS := fstest.MapFS{"agents/mine.md": &fstest.MapFile{Data: []byte("x")}}
-	ores := []OreSource{{
-		Namespace: "x",
-		FS:        fstest.MapFS{"blanks/agents/reviewer.md": &fstest.MapFile{Data: []byte("x")}},
-		Output:    map[string]any{"blanks/agents": map[string]any{"targets": "agents"}},
-	}}
-
-	files, err := ResolveFilesWithOreSources(output, moldFS, ores, TargetsFor(flux))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Then the ore's Copilot agent is resolved but stays behind the workflow
-	// gate, while the mold's own Copilot agent escapes it
-	gated := map[string]bool{}
-	for _, f := range files {
-		gated[f.DestPath] = f.WorkflowGated()
-	}
-	for dest, want := range map[string]bool{
-		".github/agents/reviewer.agent.md": true,
-		".github/agents/mine.agent.md":     false,
-	} {
-		got, ok := gated[dest]
-		if !ok {
-			t.Errorf("%s not resolved", dest)
-		} else if got != want {
-			t.Errorf("%s WorkflowGated() = %v, want %v", dest, got, want)
+func TestResolveFilesWithOreSources_OreTargetsFollowMoldGateRule(t *testing.T) {
+	// An ore's own output follows the mold's rule: only a `targets:` file at
+	// a requested built-in harness's exact dest and ext skips the gate.
+	registry := func(targets []any, harnesses map[string]any) map[string]any {
+		return map[string]any{
+			"agent": map[string]any{"targets": targets},
+			"ore":   map[string]any{"agent_targets": map[string]any{"enabled": true, "harnesses": harnesses}},
 		}
+	}
+	agents := map[string]any{"blanks/agents": map[string]any{"targets": "agents"}}
+	for _, tc := range []struct {
+		name   string
+		flux   map[string]any
+		output map[string]any
+		want   map[string]bool // dest -> WorkflowGated() for every file the ore resolves
+	}{
+		{
+			name:   "copilot requested: its built-in agents dest is exempt",
+			flux:   map[string]any{"agent": map[string]any{"targets": []any{"copilot"}}},
+			output: agents,
+			want:   map[string]bool{".github/agents/reviewer.agent.md": false},
+		},
+		{
+			name:   "copilot not requested: its file is not produced",
+			flux:   map[string]any{"agent": map[string]any{"targets": []any{"claude"}}},
+			output: agents,
+			want:   map[string]bool{".claude/agents/reviewer.md": false},
+		},
+		{
+			name: "under .github/workflows/: gated",
+			flux: registry([]any{"ci"}, map[string]any{"ci": map[string]any{"commands": ".github/workflows"}}),
+			output: map[string]any{
+				"blanks/commands": map[string]any{"targets": "commands"},
+				"blanks/ci.yml":   ".github/workflows/ci.yml",
+			},
+			want: map[string]bool{".github/workflows/deploy.yml": true, ".github/workflows/ci.yml": true},
+		},
+		{
+			name: "at a .github/ path no built-in harness declares: gated",
+			flux: registry([]any{"copilot", "hub"}, map[string]any{
+				"copilot": map[string]any{"agents": map[string]any{"dest": ".github/agents", "ext": ".md"}},
+				"hub":     map[string]any{"agents": ".github/hub-agents"},
+			}),
+			output: agents,
+			want:   map[string]bool{".github/agents/reviewer.md": true, ".github/hub-agents/reviewer.md": true},
+		},
+		{
+			name:   "a plain mapping to a built-in dest: gated",
+			flux:   map[string]any{"agent": map[string]any{"targets": []any{"copilot"}}},
+			output: map[string]any{"blanks/agents": ".github/agents"},
+			want:   map[string]bool{".github/agents/reviewer.md": true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ores := []OreSource{{
+				Namespace: "x",
+				FS: fstest.MapFS{
+					"blanks/agents/reviewer.md":  &fstest.MapFile{Data: []byte("x")},
+					"blanks/commands/deploy.yml": &fstest.MapFile{Data: []byte("x")},
+					"blanks/ci.yml":              &fstest.MapFile{Data: []byte("x")},
+				},
+				Output: tc.output,
+			}}
+
+			files, err := ResolveFilesWithOreSources(map[string]any{}, fstest.MapFS{}, ores, TargetsFor(tc.flux))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := map[string]bool{}
+			for _, f := range files {
+				got[f.DestPath] = f.WorkflowGated()
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("WorkflowGated by dest = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
