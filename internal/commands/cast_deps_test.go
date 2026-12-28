@@ -179,6 +179,7 @@ func TestCastTransitiveDeps_NoOpWhenNoMoldDeps(t *testing.T) {
 // leaf's rendered file lands in the project and installed.yaml records it
 // with InstalledAs=transitive and InstalledBy=[root key].
 func TestCastTransitiveDeps_InstallsLeafAsTransitive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	// Run in a temp project dir so installed.yaml lands under .ailloy/.
 	tmp := t.TempDir()
 	origDir, _ := os.Getwd()
@@ -314,6 +315,7 @@ func TestStageIngotsFromFS_StagesToDisk(t *testing.T) {
 // ingots/ subtree at cast time. stageIngotsFromFS must extract the ingots
 // to a temp dir so the disk-based IngotResolver finds them.
 func TestCastTransitiveDeps_EmbeddedDepWithIngots(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	tmp := t.TempDir()
 	origDir, _ := os.Getwd()
 	if err := os.Chdir(tmp); err != nil {
@@ -381,6 +383,7 @@ func TestCastTransitiveDeps_EmbeddedDepWithIngots(t *testing.T) {
 // the fix for GH#238). The sentinel reference uses host="local" so it can never
 // collide with a real remote dep key.
 func TestCastTransitiveDeps_LocalDirSentinel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	tmp := t.TempDir()
 	origDir, _ := os.Getwd()
 	if err := os.Chdir(tmp); err != nil {

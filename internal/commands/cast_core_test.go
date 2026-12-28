@@ -2,13 +2,17 @@ package commands
 
 import (
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nimble-giant/ailloy/pkg/blanks"
 	"github.com/nimble-giant/ailloy/pkg/foundry"
+	"github.com/nimble-giant/ailloy/pkg/foundry/depgraph"
 	"github.com/nimble-giant/ailloy/pkg/mold"
 )
 
@@ -436,5 +440,141 @@ flux:
 	}
 	if got := flux["target"]; got != "claude" {
 		t.Fatalf("CacheKey() lookup unexpectedly matched; subpath molds in the same repo would collide. got=%v", got)
+	}
+}
+
+// writeInlineFluxMold writes a mold that declares a required `foo` inline in
+// mold.yaml, plus extra files, and installs an ore `fanout` in the project
+// with oreSchema as its flux.schema.yaml. It chdirs into the project.
+func writeInlineFluxMold(t *testing.T, oreSchema string, extra map[string]string) (*blanks.MoldReader, *mold.Mold) {
+	t.Helper()
+	project := t.TempDir()
+	t.Chdir(project)
+	t.Setenv("HOME", t.TempDir())
+	writeMoldTree(t, filepath.Join(project, ".ailloy", "ores", "fanout"), map[string]string{
+		"ore.yaml":         "apiVersion: v1\nkind: ore\nname: fanout\nversion: 1.0.0\n",
+		"flux.schema.yaml": oreSchema,
+		"flux.yaml":        "enabled: false\n",
+	})
+	files := map[string]string{
+		"mold.yaml": "apiVersion: v1\nkind: mold\nname: inline\nversion: 0.1.0\nflux:\n  - name: foo\n    type: string\n    required: true\n",
+	}
+	for k, v := range extra {
+		files[k] = v
+	}
+	moldDir := filepath.Join(t.TempDir(), "mold")
+	writeMoldTree(t, moldDir, files)
+	reader, err := blanks.NewMoldReaderFromPath(moldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := reader.LoadManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reader, manifest
+}
+
+// fluxLoaders returns root cast's, CastMold's and a transitive dep's flux
+// loaders for one mold.
+func fluxLoaders(reader *blanks.MoldReader, manifest *mold.Mold) map[string]func() (map[string]any, []mold.FluxVar, error) {
+	return map[string]func() (map[string]any, []mold.FluxVar, error){
+		"loadCastFlux":     func() (map[string]any, []mold.FluxVar, error) { return loadCastFlux(reader, "") },
+		"layerFluxForCore": func() (map[string]any, []mold.FluxVar, error) { return layerFluxForCore(reader, "", nil, nil, false) },
+		"loadDepFlux": func() (map[string]any, []mold.FluxVar, error) {
+			return loadDepFlux(reader, manifest, &depgraph.Node{}, nil)
+		},
+	}
+}
+
+func schemaNames(schema []mold.FluxVar) map[string]bool {
+	names := map[string]bool{}
+	for _, v := range schema {
+		names[v.Name] = true
+	}
+	return names
+}
+
+// Given a mold that declares a required var inline in mold.yaml and has no
+// flux.schema.yaml, and an installed ore with a schema of its own
+// When root cast, CastMold and a transitive dep each load the mold's flux
+// Then every schema holds both the inline var and the ore's, so validation
+// still reports the missing inline var
+func TestFluxLoaders_KeepInlineSchemaWithOresInstalled(t *testing.T) {
+	reader, manifest := writeInlineFluxMold(t, "- name: enabled\n  type: bool\n", nil)
+
+	for name, load := range fluxLoaders(reader, manifest) {
+		t.Run(name, func(t *testing.T) {
+			flux, schema, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := schemaNames(schema)
+			for _, want := range []string{"foo", "ore.fanout.enabled"} {
+				if !names[want] {
+					t.Errorf("schema has %v, want it to include %q", names, want)
+				}
+			}
+			if err := mold.ValidateFlux(schema, flux); err == nil || !strings.Contains(err.Error(), `flux "foo" is required but not provided`) {
+				t.Errorf("ValidateFlux = %v, want the missing inline foo reported", err)
+			}
+		})
+	}
+}
+
+// Given the same mold with a flux.schema.yaml of its own
+// Then that file, not the inline vars, joins the ore's schema
+func TestFluxLoaders_SchemaFileOutranksInlineWithOresInstalled(t *testing.T) {
+	reader, manifest := writeInlineFluxMold(t, "- name: enabled\n  type: bool\n", map[string]string{
+		"flux.schema.yaml": "- name: bar\n  type: string\n",
+	})
+
+	for name, load := range fluxLoaders(reader, manifest) {
+		t.Run(name, func(t *testing.T) {
+			_, schema, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]bool{"bar": true, "ore.fanout.enabled": true}
+			if got := schemaNames(schema); !reflect.DeepEqual(got, want) {
+				t.Errorf("schema has %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Given the same mold and an installed ore whose schema does not parse
+// When each loader loads the mold's flux
+// Then it falls back to the mold's own flux, and AILLOY_DEBUG logs why
+func TestFluxLoaders_FallBackWhenOresFailToLoad(t *testing.T) {
+	reader, manifest := writeInlineFluxMold(t, "- name: [unclosed\n", nil)
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	t.Setenv("AILLOY_DEBUG", "1")
+	for name, load := range fluxLoaders(reader, manifest) {
+		t.Run(name, func(t *testing.T) {
+			logs.Reset()
+			_, schema, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]bool{"foo": true}; !reflect.DeepEqual(schemaNames(schema), want) {
+				t.Errorf("schema has %v, want %v", schemaNames(schema), want)
+			}
+			if !strings.Contains(logs.String(), "debug: loading installed ores' flux") {
+				t.Errorf("log = %q, want the ore load failure", logs.String())
+			}
+		})
+	}
+
+	t.Setenv("AILLOY_DEBUG", "")
+	logs.Reset()
+	if _, _, err := loadCastFlux(reader, ""); err != nil {
+		t.Fatal(err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("without AILLOY_DEBUG the fallback logged %q", logs.String())
 	}
 }

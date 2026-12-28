@@ -43,7 +43,7 @@ Renders a mold's blanks with resolved flux and writes them to destination paths 
 
 ## flux
 
-- Schema sources (precedence): `flux.schema.yaml` > `mold.yaml` inline `flux:` > `mold.yaml` `output:`.
+- Schema sources (precedence): `flux.schema.yaml` > `mold.yaml` inline `flux:` > `mold.yaml` `output:`. Cast, recast and transitive deps merge installed ores' schema entries onto whichever source applies, so an inline `flux:` var is still validated with an ore installed; a mold var wins a name clash. If the installed ores fail to load, those three use the mold's `flux.yaml` and inline `flux:` alone, and `AILLOY_DEBUG=1` logs why.
 - `flux.yaml` = defaults + output mapping only (no validation). `flux.schema.yaml` = types + validation, drives the anneal wizard.
 - Var fields: `name` (dotted path), `type` (string|bool|int|list|select), `required`, `default`, `options` (for select), `discover` (dynamic population during anneal).
 - Ore schema/defaults are authored **unprefixed**; the loader prefixes schema with `ore.<namespace>.` and wraps defaults under `ore.<namespace>:` at merge time. Mold-local values always override installed-ore values on collision.
