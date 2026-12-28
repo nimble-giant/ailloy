@@ -244,35 +244,56 @@ func TestResolveFiles_ExpandsTargetsWithoutFlux(t *testing.T) {
 	}
 }
 
-func TestResolveFiles_WorkflowGateSparesHarnessFiles(t *testing.T) {
-	// Given a harness whose surfaces live under .github/, one of them under
-	// .github/workflows/, next to the mold's own .github/ mapping
+func TestResolvedFile_WorkflowGated(t *testing.T) {
+	for _, tc := range []struct {
+		f    ResolvedFile
+		want bool
+	}{
+		{ResolvedFile{DestPath: ".github/workflows/x.yml", AgentTarget: true}, true},
+		{ResolvedFile{DestPath: ".github/agents/a.agent.md", AgentTarget: true}, false},
+		{ResolvedFile{DestPath: ".github/agents/a.agent.md"}, true},
+		{ResolvedFile{DestPath: "AGENTS.md"}, false},
+	} {
+		if got := tc.f.WorkflowGated(); got != tc.want {
+			t.Errorf("%+v.WorkflowGated() = %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+func TestResolveFiles_WorkflowGateSparesBuiltinHarnessFiles(t *testing.T) {
+	// Given .github/ harness surfaces, some at a built-in harness's dest and
+	// ext and some only this registry declares, next to the mold's own
+	// .github/ mapping
 	flux := map[string]any{"ore": map[string]any{"agent_targets": map[string]any{
 		"enabled": true,
-		"targets": []any{"claude", "hub"},
+		"targets": []any{"claude", "copilot", "hub"},
 		"harnesses": map[string]any{
-			"claude": map[string]any{"agents": ".claude/agents"},
+			"claude":  map[string]any{"agents": ".claude/agents"},
+			"copilot": map[string]any{"instructions": ".github/copilot-instructions.md"},
 			"hub": map[string]any{
 				"instructions": ".github/hub-instructions.md",
 				"agents":       map[string]any{"dest": ".github/agents", "ext": ".agent.md"},
+				"skills":       ".github/actions",
 				"commands":     ".github/workflows",
-				"rules":        ".github/hub-rules.md",
+				"rules":        ".github/instructions",
 			},
 		},
 	}}}
 	fsys := fstest.MapFS{
-		"INSTRUCTIONS.md":     &fstest.MapFile{Data: []byte("x")},
-		"agents/reviewer.md":  &fstest.MapFile{Data: []byte("x")},
-		"commands/deploy.yml": &fstest.MapFile{Data: []byte("x")},
-		"templates/bug.md":    &fstest.MapFile{Data: []byte("x")},
-		"templates/rules.md":  &fstest.MapFile{Data: []byte("x")},
+		"agents/reviewer.md":        &fstest.MapFile{Data: []byte("x")},
+		"commands/deploy.yml":       &fstest.MapFile{Data: []byte("x")},
+		"rules/style.md":            &fstest.MapFile{Data: []byte("x")},
+		"skills/setup/action.yml":   &fstest.MapFile{Data: []byte("x")},
+		"templates/bug.md":          &fstest.MapFile{Data: []byte("x")},
+		"templates/instructions.md": &fstest.MapFile{Data: []byte("x")},
 	}
 	output := map[string]any{
-		"INSTRUCTIONS.md":    map[string]any{"targets": "instructions"},
-		"agents":             map[string]any{"targets": "agents"},
-		"commands":           map[string]any{"targets": "commands"},
-		"templates":          ".github/ISSUE_TEMPLATE",
-		"templates/rules.md": map[string]any{"targets": "rules"},
+		"agents":                    map[string]any{"targets": "agents"},
+		"commands":                  map[string]any{"targets": "commands"},
+		"rules":                     map[string]any{"targets": "rules"},
+		"skills":                    map[string]any{"targets": "skills"},
+		"templates":                 ".github/ISSUE_TEMPLATE",
+		"templates/instructions.md": map[string]any{"targets": "instructions"},
 	}
 	expanded, err := ExpandTargetOutputs(output, flux)
 	if err != nil {
@@ -285,21 +306,61 @@ func TestResolveFiles_WorkflowGateSparesHarnessFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Then only the harness's non-workflow files escape the workflow gate
+	// Then only files at a built-in harness's non-workflow destinations
+	// escape the workflow gate
 	gated := map[string]bool{}
 	for _, f := range files {
 		gated[f.DestPath] = f.WorkflowGated()
 	}
 	want := map[string]bool{
 		".claude/agents/reviewer.md":       false,
-		".github/hub-instructions.md":      false,
 		".github/agents/reviewer.agent.md": false,
-		".github/hub-rules.md":             false,
+		".github/copilot-instructions.md":  false,
+		".github/hub-instructions.md":      true,
+		".github/instructions/style.md":    true,
+		".github/actions/setup/action.yml": true,
 		".github/workflows/deploy.yml":     true,
 		".github/ISSUE_TEMPLATE/bug.md":    true,
 	}
 	if !reflect.DeepEqual(gated, want) {
 		t.Errorf("WorkflowGated by dest = %v, want %v", gated, want)
+	}
+}
+
+func TestResolveFilesWithOreSources_OreTargetsStayWorkflowGated(t *testing.T) {
+	// Given a cast for claude only, and an ore whose own output fans its
+	// agents out with `targets:`
+	output, err := OutputFor(map[string]any{
+		"agent":  map[string]any{"targets": []any{"claude"}},
+		"output": map[string]any{"agents": map[string]any{"targets": "agents"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moldFS := fstest.MapFS{"agents/mine.md": &fstest.MapFile{Data: []byte("x")}}
+	ores := []OreSource{{
+		Namespace: "x",
+		FS:        fstest.MapFS{"blanks/agents/reviewer.md": &fstest.MapFile{Data: []byte("x")}},
+		Output:    map[string]any{"blanks/agents": map[string]any{"targets": "agents"}},
+	}}
+
+	files, err := ResolveFilesWithOreSources(output, moldFS, ores)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the ore's Copilot agent is resolved but stays behind the workflow gate
+	resolved := false
+	for _, f := range files {
+		if f.DestPath == ".github/agents/reviewer.agent.md" {
+			resolved = true
+		}
+		if strings.HasPrefix(f.DestPath, ".github/") && !f.WorkflowGated() {
+			t.Errorf("%s escapes the workflow gate", f.DestPath)
+		}
+	}
+	if !resolved {
+		t.Error(".github/agents/reviewer.agent.md not resolved from the ore's output")
 	}
 }
 
