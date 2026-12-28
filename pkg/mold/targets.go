@@ -17,8 +17,9 @@ const TargetsNamespace = "agent_targets"
 // declares no format of its own.
 const defaultTargetFormat = "markdown"
 
-// agentTargetKey tags every output target ExpandTargetOutputs produces.
-// The value's type is unexported, so a mold's YAML cannot forge the tag.
+// agentTargetKey tags an output target that ExpandTargetOutputs expanded
+// with the caller's flux to a surface a built-in harness declares. The
+// value's type is unexported, so a mold's YAML cannot forge the tag.
 const agentTargetKey = "agent_target"
 
 type agentTargetTag struct{}
@@ -59,6 +60,12 @@ func OutputFor(flux map[string]any) (any, error) {
 // ore. With nil flux every built-in harness is used, so callers that only
 // need source paths (temper, smelt) still see every source.
 //
+// With flux, a destination whose dest and ext match what a built-in harness
+// declares for that surface is tagged as an agent target
+// (ResolvedFile.AgentTarget), which lifts the workflow gate outside
+// .github/workflows/. Nil-flux expansion and destinations only a registry
+// override declares are never tagged.
+//
 // Non-map output values and entries without `targets` pass through unchanged.
 func ExpandTargetOutputs(output any, flux map[string]any) (any, error) {
 	m, ok := output.(map[string]any)
@@ -78,7 +85,7 @@ func ExpandTargetOutputs(output any, flux map[string]any) (any, error) {
 			out[src] = val
 			continue
 		}
-		expanded, err := expandTargetEntry(entry, registry, targets)
+		expanded, err := expandTargetEntry(entry, registry, targets, flux != nil)
 		if err != nil {
 			return nil, fmt.Errorf("output key %q: %w", src, err)
 		}
@@ -144,7 +151,7 @@ type targetGroup struct {
 	ids                         []any
 }
 
-func expandTargetEntry(entry, registry map[string]any, targets []string) (any, error) {
+func expandTargetEntry(entry, registry map[string]any, targets []string, tag bool) (any, error) {
 	kind, ok := entry["targets"].(string)
 	if !ok || kind == "" {
 		return nil, fmt.Errorf("targets must be a surface name string (e.g. agents, skills)")
@@ -200,7 +207,10 @@ func expandTargetEntry(entry, registry map[string]any, targets []string) (any, e
 				set[k] = v
 			}
 		}
-		t := map[string]any{"dest": g.dest, "set": set, agentTargetKey: agentTargetTag{}}
+		t := map[string]any{"dest": g.dest, "set": set}
+		if tag && builtinSurface(kind, g) {
+			t[agentTargetKey] = agentTargetTag{}
+		}
 		if g.ext != "" {
 			t["ext"] = g.ext
 		}
@@ -215,6 +225,26 @@ func expandTargetEntry(entry, registry map[string]any, targets []string) (any, e
 		list = append(list, t)
 	}
 	return list, nil
+}
+
+// builtinSurface reports whether a built-in harness declares surface kind
+// with g's dest and ext.
+func builtinSurface(kind string, g *targetGroup) bool {
+	defaults, err := builtinTargetDefaults()
+	if err != nil {
+		return false
+	}
+	harnesses, _ := defaults["harnesses"].(map[string]any)
+	for _, h := range harnesses {
+		hm, ok := h.(map[string]any)
+		if !ok {
+			continue
+		}
+		if s, err := parseSurface(hm[kind]); err == nil && s != nil && s.dest == g.dest && s.ext == g.ext {
+			return true
+		}
+	}
+	return false
 }
 
 // parseSurface reads a harness surface: a destination string, or a map with

@@ -128,8 +128,8 @@ type OutputTarget struct {
 	// Skip suppresses the source entirely. A `targets:` entry no enabled
 	// harness supports expands to skip so the source is not auto-discovered.
 	Skip bool `yaml:"skip,omitempty"`
-	// AgentTarget marks a destination ExpandTargetOutputs produced from the
-	// harness registry; mold YAML cannot set it.
+	// AgentTarget marks a destination ExpandTargetOutputs expanded with the
+	// caller's flux to a built-in harness surface; mold YAML cannot set it.
 	AgentTarget bool `yaml:"-"`
 }
 
@@ -153,14 +153,15 @@ type ResolvedFile struct {
 	// Origin identifies the ore namespace this entry came from, for
 	// diagnostics. Empty means the consumer mold itself.
 	Origin string `yaml:"-"`
-	// AgentTarget marks a harness destination a `targets:` entry expanded to.
+	// AgentTarget marks a built-in harness destination that a `targets:`
+	// entry expanded to with the caller's flux (see ExpandTargetOutputs).
 	AgentTarget bool `yaml:"-"`
 }
 
 // WorkflowGated reports whether f is written only when workflows are
 // requested (cast --with-workflows, serve with_workflows). That covers every
-// .github/ destination except a harness file from a `targets:` entry, such
-// as Copilot's .github/agents, which is gated only under .github/workflows/.
+// .github/ destination except an AgentTarget file, such as Copilot's
+// .github/agents, which is gated only under .github/workflows/.
 func (f ResolvedFile) WorkflowGated() bool {
 	if !strings.HasPrefix(f.DestPath, ".github/") {
 		return false
