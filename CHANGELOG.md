@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.44](https://github.com/nimble-giant/ailloy/compare/v0.6.43...v0.6.44) (2026-12-28)
+
+
+### Features
+
+* add `ailloy serve`, an HTTP foundry API that casts without the CLI ([6c65bbf](https://github.com/nimble-giant/ailloy/commit/6c65bbf56dcf59e67326f93035f0d5296a5b85b8))
+* add TOML MCP targets for Codex, Grok and Mistral Vibe ([70f0ace](https://github.com/nimble-giant/ailloy/commit/70f0ace569fb7a60e689ad9a74158caf3ede0148))
+* deep-merge TOML destinations with strategy: merge ([#274](https://github.com/nimble-giant/ailloy/issues/274)) ([09057dc](https://github.com/nimble-giant/ailloy/commit/09057dccb91a1bbe41181c898f3a17c82a375731))
+* fan out `targets:` output entries to every agent harness ([159a120](https://github.com/nimble-giant/ailloy/commit/159a120c432f3f09fa1d805e3cb6521f586a59f9))
+* register 65 agent harnesses in the agent_targets ore ([83960d5](https://github.com/nimble-giant/ailloy/commit/83960d5db105b8040fd9b198ed89ce4b04b3c79b))
+
+
+### Bug Fixes
+
+* **assay:** skip fenced code blocks when scanning [@imports](https://github.com/imports) ([#280](https://github.com/nimble-giant/ailloy/issues/280)) ([06888a6](https://github.com/nimble-giant/ailloy/commit/06888a640c777c7fe5bfd78aceac20ffb8e30cba))
+* hide internal serve errors and refuse colon output paths ([dd0fed8](https://github.com/nimble-giant/ailloy/commit/dd0fed8d74b702cfaa89a8555d9cca7929341237))
+* lock the foundry cache per repo and write snapshots atomically ([c16df2f](https://github.com/nimble-giant/ailloy/commit/c16df2fb334b05d24f0ab3ba9d501ba1dc75cf44))
+* redact server paths and urls from serve 5xx errors ([b676acb](https://github.com/nimble-giant/ailloy/commit/b676acbdd3b5949c1227ce5093f14d654062cf88))
+* require a serve source policy, honor disconnects, trim formats ([888fc8b](https://github.com/nimble-giant/ailloy/commit/888fc8b20e71c2da60e00a849e0022caf3614c99))
+* resolve a mold's declared ingot dependencies in memory ([85f9863](https://github.com/nimble-giant/ailloy/commit/85f98638ffb2d7fcf94c7fdacd72810f0bb9f53b))
+
+
+### Performance Improvements
+
+* clone foundries blobless and extract only the cast subpath ([3bfd12d](https://github.com/nimble-giant/ailloy/commit/3bfd12d18aab697ccba1d094a14d8d7c17752a73))
+
 ## [0.6.43](https://github.com/nimble-giant/ailloy/compare/v0.6.42...v0.6.43) (2026-07-16)
 
 
