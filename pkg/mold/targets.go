@@ -17,6 +17,12 @@ const TargetsNamespace = "agent_targets"
 // declares no format of its own.
 const defaultTargetFormat = "markdown"
 
+// agentTargetKey tags every output target ExpandTargetOutputs produces.
+// The value's type is unexported, so a mold's YAML cannot forge the tag.
+const agentTargetKey = "agent_target"
+
+type agentTargetTag struct{}
+
 var (
 	builtinOnce     sync.Once
 	builtinDefaults map[string]any
@@ -194,7 +200,7 @@ func expandTargetEntry(entry, registry map[string]any, targets []string) (any, e
 				set[k] = v
 			}
 		}
-		t := map[string]any{"dest": g.dest, "set": set}
+		t := map[string]any{"dest": g.dest, "set": set, agentTargetKey: agentTargetTag{}}
 		if g.ext != "" {
 			t["ext"] = g.ext
 		}

@@ -66,6 +66,7 @@ output:
 - One destination is produced per enabled harness that declares the surface. Harnesses that share a destination (`AGENTS.md`, `.agents/skills`) are **written once**.
 - A surface with an `ext` renames each file written under a directory (e.g. `.codex/agents/reviewer.toml`, `.github/agents/reviewer.agent.md`).
 - If no enabled harness declares the surface, the source is **skipped** (it is not installed at its own path).
+- Harness destinations under `.github/` (Copilot's agents, prompts and instructions) are cast without `--with-workflows`, because they are agent files you chose with `agent.targets`. Only a destination under `.github/workflows/` still needs the flag.
 - An unknown target id is an error that lists the known ids.
 
 ## Template context

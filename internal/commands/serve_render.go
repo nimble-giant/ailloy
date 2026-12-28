@@ -111,7 +111,7 @@ func (r *serveRenderer) Render(ctx context.Context, req server.CastRequest) (*se
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !req.WithWorkflows && strings.HasPrefix(rf.DestPath, ".github/") {
+		if !req.WithWorkflows && rf.WorkflowGated() {
 			continue
 		}
 		content, err := fs.ReadFile(chooseFS(rf, reader.FS()), rf.SrcPath)
