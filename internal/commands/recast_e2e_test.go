@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -326,6 +328,82 @@ func TestE2E_Recast_DryRunWritesNothing(t *testing.T) {
 	if string(manBefore) != string(manAfter) {
 		t.Errorf("installed.yaml changed under --dry-run\nbefore:\n%s\nafter:\n%s", manBefore, manAfter)
 	}
+}
+
+// Given a local mold that depends on a foundry mold whose own ore maps
+// blanks/agents with `targets: agents`, and whose flux selects codex
+// When the project is cast, then recast
+// Then both runs render the dependency's ore blanks with the ore's defaults,
+// for codex only, and record them under the dependency's installed entry
+func TestE2E_Recast_TransitiveDepOreOutputMatchesCast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e binary build is slow; skipping in -short mode")
+	}
+
+	env := setupRecastE2EEnv(t)
+	remote := map[string]string{
+		"dep/mold.yaml": "apiVersion: v1\nkind: mold\nname: e2e-dep\nversion: 1.1.0\ndependencies:\n  - ore: " + env.refString() + "//ore\n    version: ^1.0.0\n",
+		"dep/flux.yaml": "agent:\n  targets: [codex]\noutput:\n  DEP.md: DEP.md\n",
+		"dep/DEP.md":    "dep\n",
+		// The foundry fetcher only accepts a directory holding a mold.yaml or
+		// ingot.yaml, so a remote ore needs one beside its ore.yaml.
+		"ore/mold.yaml":                 "apiVersion: v1\nkind: mold\nname: fanout\nversion: 1.1.0\n",
+		"ore/ore.yaml":                  "apiVersion: v1\nkind: ore\nname: fanout\nversion: 1.1.0\n",
+		"ore/flux.schema.yaml":          "- name: enabled\n  type: bool\n",
+		"ore/flux.yaml":                 "enabled: true\noutput:\n  blanks/agents:\n    targets: agents\n",
+		"ore/blanks/agents/reviewer.md": "{{ if .ore.fanout.enabled }}agent for {{ .agent.current_target }}{{ end }}\n",
+	}
+	for p, body := range remote {
+		full := filepath.Join(env.repoDir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.commitAndTag(t, "dep mold and its ore", "v1.1.0")
+
+	rootDir := t.TempDir()
+	rootYAML := "apiVersion: v1\nkind: mold\nname: e2e-root\nversion: 0.1.0\ndependencies:\n  - mold: " + env.refString() + "//dep\n    version: ^1.0.0\n"
+	if err := os.WriteFile(filepath.Join(rootDir, "mold.yaml"), []byte(rootYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	want := []string{".codex/agents/reviewer.toml", "DEP.md"}
+
+	assertDepFiles := func(stage string) {
+		t.Helper()
+		if got := writtenFiles(t, project); !reflect.DeepEqual(got, want) {
+			t.Errorf("after %s the project holds %v, want %v", stage, got, want)
+		}
+		if got, _ := os.ReadFile(filepath.Join(project, ".codex", "agents", "reviewer.toml")); string(got) != "agent for codex\n" {
+			t.Errorf("after %s the ore's codex agent reads %q, want %q", stage, got, "agent for codex\n")
+		}
+		manifest, err := foundry.ReadInstalledManifest(filepath.Join(project, ".ailloy", "installed.yaml"))
+		if err != nil {
+			t.Fatalf("after %s: read manifest: %v", stage, err)
+		}
+		entry := manifest.FindBySource(env.refString(), "dep")
+		if entry == nil {
+			t.Fatalf("after %s: no installed entry for the dep mold: %+v", stage, manifest.Molds)
+		}
+		recorded := append([]string(nil), entry.Files...)
+		sort.Strings(recorded)
+		if !reflect.DeepEqual(recorded, want) {
+			t.Errorf("after %s the dep's installed files are %v, want %v", stage, recorded, want)
+		}
+	}
+
+	if out, err := env.run(t, project, "cast", rootDir); err != nil {
+		t.Fatalf("cast failed: %v\n%s", err, out)
+	}
+	assertDepFiles("cast")
+
+	if out, err := env.run(t, project, "recast", "--set", "e2e.recast=1"); err != nil {
+		t.Fatalf("recast failed: %v\n%s", err, out)
+	}
+	assertDepFiles("recast")
 }
 
 // TestE2E_Recast_PartialFailureExitsNonZero is intentionally stubbed.

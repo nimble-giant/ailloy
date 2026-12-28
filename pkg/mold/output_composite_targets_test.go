@@ -80,6 +80,60 @@ func TestResolveFilesWithOreSources_OreTargetsHonorRequestedHarnesses(t *testing
 	}
 }
 
+// Given a mold whose ore maps blanks/agents with `targets: agents`
+// When its files resolve for an unknown agent target
+// Then resolution fails with an error naming the ore and the unknown target
+func TestResolveFilesWithOreSources_OreTargetsRejectUnknownTarget(t *testing.T) {
+	moldFS := fstest.MapFS{
+		"mold.yaml": &fstest.MapFile{Data: []byte("name: c\n")},
+		"README.md": &fstest.MapFile{Data: []byte("# c\n")},
+	}
+	flux := map[string]any{"agent": map[string]any{"targets": []any{"nope"}}}
+	output := map[string]any{"README.md": "docs/README.md"}
+
+	_, err := ResolveFilesWithOreSources(output, moldFS, []OreSource{agentsOreSource()}, TargetsFor(flux))
+	if err == nil || !strings.Contains(err.Error(), `ore "fanout" output:`) || !strings.Contains(err.Error(), `unknown agent target "nope"`) {
+		t.Fatalf("err = %v, want an error naming ore \"fanout\" and the unknown target \"nope\"", err)
+	}
+}
+
+// Given a mold's output already expanded by OutputFor, as cast, forge and
+// CastMold pass it
+// When it resolves again, through the resolver or ResolveFiles' nil-flux pass
+// Then it keeps the requested harness's destinations instead of fanning out
+// to every harness
+func TestResolveFilesWithOreSources_ExpandedOutputDoesNotReExpand(t *testing.T) {
+	moldFS := fstest.MapFS{
+		"mold.yaml":        &fstest.MapFile{Data: []byte("name: c\n")},
+		"agents/helper.md": &fstest.MapFile{Data: []byte("helper\n")},
+	}
+	flux := map[string]any{
+		"agent":  map[string]any{"targets": []any{"codex"}},
+		"output": map[string]any{"agents": map[string]any{"targets": "agents"}},
+	}
+	expanded, err := OutputFor(flux)
+	if err != nil {
+		t.Fatalf("OutputFor: %v", err)
+	}
+	want := []string{".codex/agents/helper.toml"}
+
+	resolved, err := ResolveFilesWithOreSources(expanded, moldFS, nil, TargetsFor(flux))
+	if err != nil {
+		t.Fatalf("ResolveFilesWithOreSources: %v", err)
+	}
+	if got := destsFrom(resolved, ""); !reflect.DeepEqual(got, want) {
+		t.Errorf("ResolveFilesWithOreSources destinations = %v, want %v", got, want)
+	}
+
+	resolved, err = ResolveFiles(expanded, moldFS)
+	if err != nil {
+		t.Fatalf("ResolveFiles: %v", err)
+	}
+	if got := destsFrom(resolved, ""); !reflect.DeepEqual(got, want) {
+		t.Errorf("ResolveFiles destinations = %v, want %v", got, want)
+	}
+}
+
 // Given a mold and its ore that both map agents with `targets: agents`
 // When its files resolve without agent.targets
 // Then the ore expands to exactly the harnesses the mold's own entry does

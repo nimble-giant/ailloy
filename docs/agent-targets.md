@@ -68,7 +68,7 @@ output:
 - If no enabled harness declares the surface, the source is **skipped** (it is not installed at its own path).
 - `.github/` destinations that a built-in harness declares (Copilot's agents, prompts, skills and instructions) are cast without `--with-workflows`, because they are agent files you chose with `agent.targets`. Every other `.github/` destination still needs the flag: anything under `.github/workflows/`, a `dest` or `ext` that only a harness you add or override declares, and the files an ore's own `output:` `targets:` entries expand to.
 - An unknown target id is an error that lists the known ids.
-- An ore's own `output:` can use `targets:` entries too. They expand against the same targets, registry and `[claude]` default as the mold's own entries, in cast, forge, recast and serve.
+- An ore's own `output:` can use `targets:` entries too. They expand against the same targets, registry and `[claude]` default as the mold's own entries, in cast (transitive mold deps included), forge, recast and serve. `cast --claude-plugin` and `ailloy plugin` apply no ore output.
 
 ## Template context
 

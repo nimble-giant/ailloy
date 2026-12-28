@@ -164,11 +164,15 @@ func castTransitiveDepsWith(fetcher depFetcher, rootResult *foundry.ResolveResul
 			resolveOpts = append(resolveOpts, mold.WithIgnorePatterns(ignorePatterns))
 		}
 
+		depResolver, err := ResolveDepsEphemeral(manifest, false)
+		if err != nil {
+			return fmt.Errorf("resolving ore output overlays for %s: %w", node.Key, err)
+		}
 		output, err := mold.OutputFor(flux)
 		if err != nil {
 			return fmt.Errorf("resolving output files for %s: %w", node.Key, err)
 		}
-		resolved, err := mold.ResolveFiles(output, reader.FS(), resolveOpts...)
+		resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), depResolver.OreSources(), mold.TargetsFor(flux), resolveOpts...)
 		if err != nil {
 			return fmt.Errorf("resolving output files for %s: %w", node.Key, err)
 		}
@@ -255,12 +259,19 @@ func castTransitiveDepsWith(fetcher depFetcher, rootResult *foundry.ResolveResul
 // loadCastFlux's ordering but rooted in the dep's own defaults and seeded by
 // the parent's `with:` block + root --set/-f scoped to <depAlias>.*.
 func loadDepFlux(reader *blanks.MoldReader, manifest *mold.Mold, node *depgraph.Node, rootFlux map[string]any) (map[string]any, []mold.FluxVar, error) {
-	defaults, err := reader.LoadFluxDefaults()
+	schema, defaults, _, err := mold.LoadMoldFluxWithOres(reader.FS(), readerSearchPaths(reader, castGlobal))
 	if err != nil {
-		defaults = map[string]any{}
+		schema = nil
+		defaults, err = reader.LoadFluxDefaults()
+		if err != nil {
+			defaults = map[string]any{}
+		}
 	}
 	if manifest != nil && len(manifest.Flux) > 0 {
 		defaults = mold.ApplyFluxDefaults(manifest.Flux, defaults)
+		if len(schema) == 0 {
+			schema = manifest.Flux
+		}
 	}
 
 	flux := make(map[string]any, len(defaults))
@@ -293,10 +304,6 @@ func loadDepFlux(reader *blanks.MoldReader, manifest *mold.Mold, node *depgraph.
 		}
 	}
 
-	schema := manifest.Flux
-	if s, _ := reader.LoadFluxSchema(); len(s) > 0 {
-		schema = s
-	}
 	return flux, schema, nil
 }
 
