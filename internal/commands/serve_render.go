@@ -102,7 +102,7 @@ func (r *serveRenderer) Render(ctx context.Context, req server.CastRequest) (*se
 	if err != nil {
 		return nil, server.Errorf(http.StatusUnprocessableEntity, "resolving output files: %v", err)
 	}
-	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), oreResolver.OreSources(), resolveOpts...)
+	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), oreResolver.OreSources(), mold.TargetsFor(flux), resolveOpts...)
 	if err != nil {
 		return nil, server.Errorf(http.StatusUnprocessableEntity, "resolving output files: %v", err)
 	}

@@ -45,6 +45,41 @@ func OutputFor(flux map[string]any) (any, error) {
 	return ExpandTargetOutputs(flux["output"], flux)
 }
 
+// Targets is the harness selection that `targets:` output entries expand
+// against. Build it with TargetsFor. The zero value selects nothing and
+// rejects any `targets:` entry, so a render that never resolved its
+// harnesses fails instead of fanning out to every harness.
+type Targets struct {
+	flux     map[string]any
+	resolved bool
+}
+
+// TargetsFor returns the harness selection for a render with the given
+// resolved flux: agent.targets, else ore.agent_targets.targets, else the
+// built-in default. Nil flux means no overrides, not every harness.
+func TargetsFor(flux map[string]any) Targets {
+	if flux == nil {
+		flux = map[string]any{}
+	}
+	return Targets{flux: flux, resolved: true}
+}
+
+func (t Targets) expand(output any, tag bool) (any, error) {
+	if t.resolved {
+		return expandTargetOutputs(output, t.flux, tag)
+	}
+	m, ok := output.(map[string]any)
+	if !ok {
+		return output, nil
+	}
+	for _, src := range sortedKeys(m) {
+		if e, ok := m[src].(map[string]any); ok && e["targets"] != nil {
+			return nil, fmt.Errorf("output key %q uses targets: but no agent targets were resolved for this render", src)
+		}
+	}
+	return output, nil
+}
+
 // ExpandTargetOutputs rewrites output entries of the form
 //
 //	agents: {targets: agents}
@@ -68,6 +103,10 @@ func OutputFor(flux map[string]any) (any, error) {
 //
 // Non-map output values and entries without `targets` pass through unchanged.
 func ExpandTargetOutputs(output any, flux map[string]any) (any, error) {
+	return expandTargetOutputs(output, flux, flux != nil)
+}
+
+func expandTargetOutputs(output any, flux map[string]any, tag bool) (any, error) {
 	m, ok := output.(map[string]any)
 	if !ok || !hasTargetsEntry(m) {
 		return output, nil
@@ -85,7 +124,7 @@ func ExpandTargetOutputs(output any, flux map[string]any) (any, error) {
 			out[src] = val
 			continue
 		}
-		expanded, err := expandTargetEntry(entry, registry, targets, flux != nil)
+		expanded, err := expandTargetEntry(entry, registry, targets, tag)
 		if err != nil {
 			return nil, fmt.Errorf("output key %q: %w", src, err)
 		}

@@ -26,13 +26,24 @@ type OreSource struct {
 // ResolvedFile carries its SrcFS and Origin so callers can read the right
 // bytes downstream.
 //
+// Every `targets:` entry, the consumer's and each ore's alike, expands
+// against targets, so an ore follows the same requested harnesses and
+// default as the mold's own entries. Only the consumer's expansions are
+// tagged as agent targets, so an ore's own files stay behind the workflow
+// gate.
+//
 // `output` may be nil (mold-only auto-discovery, identical to ResolveFiles).
 // `oreSources` may be nil/empty — in that case this function reduces to a
 // thin wrapper around ResolveFiles.
-func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource, opts ...ResolveOption) ([]ResolvedFile, error) {
+func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource, targets Targets, opts ...ResolveOption) ([]ResolvedFile, error) {
 	oreByNS := make(map[string]OreSource, len(oreSources))
 	for _, s := range oreSources {
 		oreByNS[s.Namespace] = s
+	}
+
+	output, err := targets.expand(output, true)
+	if err != nil {
+		return nil, err
 	}
 
 	// Extract `from:` entries from the consumer output map so they can be
@@ -48,12 +59,18 @@ func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource
 	// ore-ore source-path conflict detection.
 	oreOverlays := make([]OreOutputOverlay, 0, len(oreSources))
 	for _, src := range oreSources {
-		if len(src.Output) > 0 {
-			oreOverlays = append(oreOverlays, OreOutputOverlay{
-				Source:  "ore:" + src.Namespace,
-				Entries: src.Output,
-			})
+		if len(src.Output) == 0 {
+			continue
 		}
+		expanded, err := targets.expand(src.Output, false)
+		if err != nil {
+			return nil, fmt.Errorf("ore %q output: %w", src.Namespace, err)
+		}
+		entries, _ := expanded.(map[string]any)
+		oreOverlays = append(oreOverlays, OreOutputOverlay{
+			Source:  "ore:" + src.Namespace,
+			Entries: entries,
+		})
 	}
 
 	var resolved []ResolvedFile
