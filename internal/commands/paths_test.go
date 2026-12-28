@@ -5,14 +5,50 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
+// Given the default layout, Then the record files — the installed manifest
+// and the lock — resolve inside the project, where they can be committed,
+// while rebuildable state resolves out of the tree.
 func TestProjectPaths(t *testing.T) {
-	if got := projectLockPath(); got != "ailloy.lock" {
-		t.Errorf("projectLockPath() = %q, want ailloy.lock", got)
+	stateTestProject(t)
+
+	if got, want := projectLockPath(), "ailloy.lock"; got != want {
+		t.Errorf("projectLockPath() = %q, want %q", got, want)
 	}
-	if got := projectManifestPath(); got != filepath.Join(".ailloy", "installed.yaml") {
-		t.Errorf("projectManifestPath() = %q", got)
+	if got, want := projectManifestPath(), filepath.Join(".ailloy", "installed.yaml"); got != want {
+		t.Errorf("projectManifestPath() = %q, want %q", got, want)
+	}
+	if got, want := projectFluxDir(), filepath.Join(".ailloy", "flux"); got != want {
+		t.Errorf("projectFluxDir() = %q, want %q", got, want)
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("no home dir: %v", err)
+	}
+	stateRoot := filepath.Join(home, ".ailloy", "projects") + string(filepath.Separator)
+	if got := projectStateDir(); !strings.HasPrefix(got, stateRoot) {
+		t.Errorf("projectStateDir() = %q, want under %q", got, stateRoot)
+	}
+}
+
+// Given AILLOY_PROJECT_STATE=all, Then the record files move into the state
+// dir with everything else.
+func TestProjectPaths_AllMode(t *testing.T) {
+	stateTestProject(t)
+	t.Setenv(projectstate.EnvMode, "all")
+
+	for _, tc := range []struct{ name, got, want string }{
+		{"lock", projectLockPath(), filepath.Join(projectStateDir(), "ailloy.lock")},
+		{"manifest", projectManifestPath(), filepath.Join(projectStateDir(), "installed.yaml")},
+		{"flux", projectFluxDir(), filepath.Join(projectStateDir(), "flux")},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
 	}
 }
 
@@ -36,10 +72,10 @@ func TestGlobalPaths(t *testing.T) {
 }
 
 func TestLockAndManifestPathsByGlobalFlag(t *testing.T) {
-	if got := lockPathFor(false); got != "ailloy.lock" {
+	if got := lockPathFor(false); got != projectLockPath() {
 		t.Errorf("lockPathFor(false) = %q", got)
 	}
-	if got := manifestPathFor(false); got != filepath.Join(".ailloy", "installed.yaml") {
+	if got := manifestPathFor(false); got != projectManifestPath() {
 		t.Errorf("manifestPathFor(false) = %q", got)
 	}
 	if _, err := os.UserHomeDir(); err != nil {

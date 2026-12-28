@@ -7,10 +7,23 @@ import (
 	"time"
 
 	"github.com/goccy/go-yaml"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// InstalledManifestPath is the default project manifest path.
+// InstalledManifestPath is the manifest path relative to a project or home
+// root. The global manifest lives here under the home directory
+// (~/.ailloy/installed.yaml).
 const InstalledManifestPath = ".ailloy/installed.yaml"
+
+// ManifestFileName is the installed manifest's file name.
+const ManifestFileName = projectstate.ManifestFileName
+
+// ProjectManifestPath returns the installed-manifest path for the project
+// rooted at the current working directory. It is a record file, so by default
+// it stays in the project at .ailloy/installed.yaml; see pkg/projectstate.
+func ProjectManifestPath() string {
+	return projectstate.ManifestPath()
+}
 
 // CastOptionsRecord captures the option-shaped flags that drove a `cast`
 // invocation. Persisted on the installed entry so `recast` can replay them

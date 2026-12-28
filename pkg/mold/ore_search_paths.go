@@ -3,6 +3,8 @@ package mold
 import (
 	"io/fs"
 	"os"
+
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
 // BuildDefaultOreSearchPaths returns the canonical ore-search-path order used
@@ -11,10 +13,10 @@ import (
 //  1. mold-local — ores under the mold's own filesystem at "ores/".
 //     Highest priority; keys here shadow project/global ores of the same
 //     namespace.
-//  2. project — ores installed into the current working directory under
-//     ".ailloy/ores". Honored even when the caller is doing a global cast,
-//     because users may have project-installed ores they want to layer in.
-//     Skipped if the cwd cannot be determined.
+//  2. project — ores installed for the current project under
+//     "<project state dir>/ores" (~/.ailloy/projects/<project>/ores).
+//     Honored even when the caller is doing a global cast, because users
+//     may have project-installed ores they want to layer in.
 //  3. global — ores installed into the user's home directory under
 //     ".ailloy/ores". Lowest priority; only contributes namespaces not
 //     already provided by mold-local or project. Skipped if the home dir
@@ -31,11 +33,11 @@ func BuildDefaultOreSearchPaths(moldFS fs.FS, global bool) []OreSearchPath {
 	paths := []OreSearchPath{
 		{Name: "mold-local", FS: moldFS, Root: "ores"},
 	}
-	if cwd, err := os.Getwd(); err == nil {
+	if stateDir := projectstate.Dir(); stateDir != "" {
 		paths = append(paths, OreSearchPath{
 			Name: "project",
-			FS:   os.DirFS(cwd),
-			Root: ".ailloy/ores",
+			FS:   os.DirFS(stateDir),
+			Root: "ores",
 		})
 	}
 	if home, err := os.UserHomeDir(); err == nil {

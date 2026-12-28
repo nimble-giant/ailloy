@@ -5,16 +5,31 @@ import (
 	"path/filepath"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
+	"github.com/nimble-giant/ailloy/pkg/projectstate"
 )
 
-// projectLockPath returns the lock path inside the current project.
-func projectLockPath() string {
-	return foundry.LockFileName
+// projectStateDir returns the current project's out-of-tree state dir. It
+// lives under ~/.ailloy/projects/ and holds the bookkeeping ailloy can
+// rebuild: install state and installed ores/ingots.
+func projectStateDir() string {
+	return projectstate.Dir()
 }
 
-// projectManifestPath returns the installed-manifest path inside the current project.
+// projectFluxDir returns the directory holding the current project's
+// persisted flux values.
+func projectFluxDir() string {
+	return projectstate.FluxDir()
+}
+
+// projectLockPath returns the current project's lock path (in its state dir).
+func projectLockPath() string {
+	return foundry.ProjectLockPath()
+}
+
+// projectManifestPath returns the current project's installed-manifest path
+// (in its state dir).
 func projectManifestPath() string {
-	return foundry.InstalledManifestPath
+	return foundry.ProjectManifestPath()
 }
 
 // globalLockPath returns the lock path under the user's home directory.

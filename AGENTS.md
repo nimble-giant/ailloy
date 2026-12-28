@@ -55,6 +55,7 @@ Key CLI commands for working with molds:
 - **quench**: Opt in to `ailloy.lock` by pinning everything in `.ailloy/installed.yaml`; supports `--verify` (CI drift check) and `--global`
 - **evolve** (`reinstall`): Self-upgrade the ailloy CLI binary in place from the latest GitHub release; supports `--check`, `--version`, `--force`, and `--no-animate`. Refuses on Homebrew installs (use `brew upgrade nimble-giant/tap/ailloy`)
 - **serve**: Run the foundry API, an HTTP server that renders casts just in time and returns them as tar.gz or JSON, so clients don't need the CLI. Token auth by default (`--token-file`, `AILLOY_SERVE_TOKENS`), `--public` to opt out. Requires `--allow-source` (or an explicit `--allow-any-source`) to start. Remote refs only.
+- **state** (`path`, `list`, `migrate`): Locate ailloy's per-project bookkeeping. Records (`.ailloy/installed.yaml`, `.ailloy/flux/`, `ailloy.lock`) stay in the project; rebuildable state (`state.yaml`, installed ores/ingots) lives in `~/.ailloy/projects/<project>-<hash>/` and is migrated there automatically. `AILLOY_PROJECT_STATE=all` moves the records out too, via an explicit `state migrate`
 - **cache clear**: Clear ailloy's on-disk cache (mold artifacts and foundry indexes under `~/.ailloy/cache/`). Supports `--molds`, `--indexes`, `--dry-run`, `--yes`. Bidirectional: `clear cache` also works.
 
 ## Usage

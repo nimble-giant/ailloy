@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
@@ -48,7 +47,7 @@ type artifactResolverFunc func(rawRef string, opts ...foundry.ResolveOption) (fs
 // dependencies both slices are empty (leaf-mold case: no /deps/ subtree).
 func collectDeps(moldDir string, m *mold.Mold) ([]archiveFile, *DepManifest, error) {
 	var resolveOpts []foundry.ResolveOption
-	lockPath := filepath.Join(moldDir, foundry.LockFileName)
+	lockPath := foundry.ProjectLockPathFor(moldDir)
 	if _, err := os.Stat(lockPath); err == nil {
 		resolveOpts = append(resolveOpts, foundry.WithLockPath(lockPath))
 	}

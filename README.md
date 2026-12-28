@@ -171,7 +171,7 @@ ailloy cast github.com/nimble-giant/nimble-mold -f flux-overrides.yaml
 **`ailloy ingot`** — Reusable template components.
 
 - `get <reference>` — Download to local cache
-- `add <reference>` — Install into the project's `.ailloy/ingots/`
+- `add <reference>` — Install into the project's state dir (`<state dir>/ingots/`)
 
 </details>
 
@@ -253,6 +253,22 @@ non-interactive shell it refuses to run without `--yes`. See
 - `--indexes` — clear only the foundry index cache
 - `--dry-run` — preview what would be cleared without deleting
 - `-y/--yes` — skip the confirmation prompt
+
+</details>
+
+<details>
+<summary><strong><code>state</code></strong> — locate ailloy's per-project bookkeeping</summary>
+
+Ailloy keeps the bookkeeping worth committing in your project
+(`.ailloy/installed.yaml`, `.ailloy/flux/`, `ailloy.lock`) and the rest —
+install state and the ores/ingots it downloaded — in
+`~/.ailloy/projects/<project>-<hash>/`. See
+[`docs/project-state.md`](docs/project-state.md).
+
+- `state path` — print this project's out-of-tree state directory
+- `state list` — list every project with ailloy state
+- `state migrate` — move legacy in-project bookkeeping now
+- `AILLOY_PROJECT_STATE=all` — move the records out of the project too
 
 </details>
 
