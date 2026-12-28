@@ -139,11 +139,15 @@ func CastMold(_ context.Context, ref string, opts CastOptions) (CastResult, erro
 		resolveOpts = append(resolveOpts, mold.WithIgnorePatterns(ignore))
 	}
 
+	depResolver, err := ResolveDepsEphemeral(manifest, allowLocalDeps)
+	if err != nil {
+		return res, fmt.Errorf("resolving ore output overlays: %w", err)
+	}
 	output, err := mold.OutputFor(flux)
 	if err != nil {
 		return res, fmt.Errorf("resolving output files: %w", err)
 	}
-	resolved, err := mold.ResolveFiles(output, reader.FS(), resolveOpts...)
+	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), depResolver.OreSources(), mold.TargetsFor(flux), resolveOpts...)
 	if err != nil {
 		return res, fmt.Errorf("resolving output files: %w", err)
 	}

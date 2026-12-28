@@ -25,7 +25,7 @@ func TestResolveFilesWithOreSources_OreDeclaredOutput(t *testing.T) {
 	}
 	sources := []OreSource{{Namespace: "agent_targets", FS: oreFS, Output: output}}
 
-	resolved, err := ResolveFilesWithOreSources(nil, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(nil, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestResolveFilesWithOreSources_ConsumerFromSelector(t *testing.T) {
 	}
 	sources := []OreSource{{Namespace: "agent_targets", FS: oreFS}}
 
-	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestResolveFilesWithOreSources_BackwardCompat_MoldOnly(t *testing.T) {
 		"mold.yaml":         &fstest.MapFile{Data: []byte("name: c\n")},
 		"commands/hello.md": &fstest.MapFile{Data: []byte("hi\n")},
 	}
-	resolved, err := ResolveFilesWithOreSources(nil, moldFS, nil)
+	resolved, err := ResolveFilesWithOreSources(nil, moldFS, nil, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestResolveFilesWithOreSources_DeterministicOrder(t *testing.T) {
 		"blanks/b.md": "b.md",
 	}
 	sources := []OreSource{{Namespace: "n", FS: oreFS, Output: output}}
-	resolved, err := ResolveFilesWithOreSources(nil, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(nil, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestResolveFilesWithOreSources_AllFromConsumerDoesNotAutoDiscoverMold(t *te
 	}
 	sources := []OreSource{{Namespace: "agent_targets", FS: oreFS}}
 
-	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestResolveFilesWithOreSources_ConsumerWinsOverOreOnSourcePathKey(t *testin
 		FS:        oreFS,
 		Output:    map[string]any{"AGENTS.md": "AGENTS.md"},
 	}}
-	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestResolveFilesWithOreSources_DestPathDedup_OreOreConflictErrors(t *testin
 		{Namespace: "ore_a", FS: oreAFS, Output: map[string]any{"a.md": "out.md"}},
 		{Namespace: "ore_b", FS: oreBFS, Output: map[string]any{"b.md": "out.md"}},
 	}
-	_, err := ResolveFilesWithOreSources(nil, moldFS, sources)
+	_, err := ResolveFilesWithOreSources(nil, moldFS, sources, Targets{})
 	if err == nil {
 		t.Fatal("expected error for ore-ore dest-path conflict, got nil")
 	}
@@ -231,7 +231,7 @@ func TestResolveFilesWithOreSources_DestPathDedup_ConsumerWins(t *testing.T) {
 		FS:        oreFS,
 		Output:    map[string]any{"ore.md": "out.md"},
 	}}
-	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	resolved, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestResolveFilesWithOreSources_SameDestDifferentSetKeptDistinct(t *testing.
 			map[string]any{"dest": ".", "set": map[string]any{"agent.current_target": "opencode"}},
 		},
 	}
-	resolved, err := ResolveFilesWithOreSources(output, moldFS, nil)
+	resolved, err := ResolveFilesWithOreSources(output, moldFS, nil, Targets{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestResolveFilesWithOreSources_FromSelectorRejectsPathTraversal(t *testing.
 		},
 	}
 	sources := []OreSource{{Namespace: "ns", FS: oreFS}}
-	_, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	_, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err == nil {
 		t.Fatal("expected error for path traversal, got nil")
 	}
@@ -324,7 +324,7 @@ func TestResolveFilesWithOreSources_FromSelectorRejectsDirectoryTarget(t *testin
 	}
 	sources := []OreSource{{Namespace: "at", FS: oreFS}}
 
-	_, err := ResolveFilesWithOreSources(output, moldFS, sources)
+	_, err := ResolveFilesWithOreSources(output, moldFS, sources, Targets{})
 	if err == nil {
 		t.Fatal("expected error for directory `from:` target, got nil")
 	}

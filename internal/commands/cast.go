@@ -458,7 +458,7 @@ func castProject(reader *blanks.MoldReader, source string) error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve output files: %w", err)
 	}
-	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), depResolver.OreSources(), resolveOpts...)
+	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), depResolver.OreSources(), mold.TargetsFor(flux), resolveOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to resolve output files: %w", err)
 	}

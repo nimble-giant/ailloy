@@ -328,12 +328,13 @@ func TestResolveFiles_WorkflowGateSparesBuiltinHarnessFiles(t *testing.T) {
 }
 
 func TestResolveFilesWithOreSources_OreTargetsStayWorkflowGated(t *testing.T) {
-	// Given a cast for claude only, and an ore whose own output fans its
-	// agents out with `targets:`
-	output, err := OutputFor(map[string]any{
-		"agent":  map[string]any{"targets": []any{"claude"}},
+	// Given a cast for claude and copilot, and an ore whose own output fans
+	// its agents out with `targets:`
+	flux := map[string]any{
+		"agent":  map[string]any{"targets": []any{"claude", "copilot"}},
 		"output": map[string]any{"agents": map[string]any{"targets": "agents"}},
-	})
+	}
+	output, err := OutputFor(flux)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,23 +345,27 @@ func TestResolveFilesWithOreSources_OreTargetsStayWorkflowGated(t *testing.T) {
 		Output:    map[string]any{"blanks/agents": map[string]any{"targets": "agents"}},
 	}}
 
-	files, err := ResolveFilesWithOreSources(output, moldFS, ores)
+	files, err := ResolveFilesWithOreSources(output, moldFS, ores, TargetsFor(flux))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Then the ore's Copilot agent is resolved but stays behind the workflow gate
-	resolved := false
+	// Then the ore's Copilot agent is resolved but stays behind the workflow
+	// gate, while the mold's own Copilot agent escapes it
+	gated := map[string]bool{}
 	for _, f := range files {
-		if f.DestPath == ".github/agents/reviewer.agent.md" {
-			resolved = true
-		}
-		if strings.HasPrefix(f.DestPath, ".github/") && !f.WorkflowGated() {
-			t.Errorf("%s escapes the workflow gate", f.DestPath)
-		}
+		gated[f.DestPath] = f.WorkflowGated()
 	}
-	if !resolved {
-		t.Error(".github/agents/reviewer.agent.md not resolved from the ore's output")
+	for dest, want := range map[string]bool{
+		".github/agents/reviewer.agent.md": true,
+		".github/agents/mine.agent.md":     false,
+	} {
+		got, ok := gated[dest]
+		if !ok {
+			t.Errorf("%s not resolved", dest)
+		} else if got != want {
+			t.Errorf("%s WorkflowGated() = %v, want %v", dest, got, want)
+		}
 	}
 }
 

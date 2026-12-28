@@ -176,7 +176,7 @@ func runForge(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolving output files: %w", err)
 	}
-	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), oreResolver.OreSources(), resolveOpts...)
+	resolved, err := mold.ResolveFilesWithOreSources(output, reader.FS(), oreResolver.OreSources(), mold.TargetsFor(flux), resolveOpts...)
 	if err != nil {
 		return fmt.Errorf("resolving output files: %w", err)
 	}

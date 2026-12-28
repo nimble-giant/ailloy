@@ -60,7 +60,7 @@ func TestAgentTargetsOreOverlay_EndToEndRendering(t *testing.T) {
 
 	// 3. Resolve outputs via the composite-FS resolver.
 	consumerFS := os.DirFS(consumerDir)
-	resolved, err := mold.ResolveFilesWithOreSources(nil, consumerFS, sources)
+	resolved, err := mold.ResolveFilesWithOreSources(nil, consumerFS, sources, mold.TargetsFor(nil))
 	if err != nil {
 		t.Fatalf("ResolveFilesWithOreSources: %v", err)
 	}
