@@ -1,8 +1,10 @@
 package commands
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -117,6 +119,35 @@ func fileExistsIn(root string) func(rel string) bool {
 	}
 }
 
+// treeFiles lists the files under root as slash-separated paths, skipping
+// ailloy's own .ailloy/ state.
+func treeFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == ".ailloy" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
 // copilotMold sends agents/ and INSTRUCTIONS.md to Copilot, whose native
 // paths are under .github/, next to an ordinary .github/workflows mapping.
 var copilotMold = map[string]string{
@@ -212,4 +243,30 @@ func TestCastTransitiveDeps_CopilotTargetsPassWorkflowGate(t *testing.T) {
 		t.Fatalf("castTransitiveDepsWith: %v", err)
 	}
 	assertCopilotWithoutWorkflows(t, fileExistsIn(projectDir))
+}
+
+// forge has no workflow gate, so its preview is what cast --with-workflows
+// writes.
+func TestForgeAndCast_AgreeOnCopilotTargets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	moldDir := filepath.Join(t.TempDir(), "mold")
+	writeMoldTree(t, moldDir, copilotMold)
+
+	forgeDir := t.TempDir()
+	t.Chdir(t.TempDir())
+	forgeOutputDir = forgeDir
+	t.Cleanup(func() { forgeOutputDir = "" })
+	if err := runForge(forgeCmd, []string{moldDir}); err != nil {
+		t.Fatalf("runForge: %v", err)
+	}
+
+	castDir := t.TempDir()
+	t.Chdir(castDir)
+	if _, err := CastMold(t.Context(), moldDir, CastOptions{WithWorkflows: true}); err != nil {
+		t.Fatalf("CastMold: %v", err)
+	}
+
+	if forged, cast := treeFiles(t, forgeDir), treeFiles(t, castDir); !reflect.DeepEqual(forged, cast) {
+		t.Errorf("forge previews %v, cast --with-workflows wrote %v", forged, cast)
+	}
 }
