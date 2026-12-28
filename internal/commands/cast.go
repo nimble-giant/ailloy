@@ -294,6 +294,43 @@ func resolveMoldReaderWithDefaultBranch(rawRef string) (*blanks.MoldReader, stri
 	return blanks.NewMoldReaderFromFS(fsys, root), ref.OverrideKey(), nil
 }
 
+// moldFluxBase returns the flux layers below persisted flux, -f and --set:
+// installed ores' defaults under the mold's flux.yaml and inline flux:
+// defaults, plus the validation schema with the ores' overlays merged in.
+// Root cast, CastMold and transitive deps all start from it, so the three
+// default and validate a mold the same way.
+func moldFluxBase(reader *blanks.MoldReader, manifest *mold.Mold, global bool) (map[string]any, []mold.FluxVar) {
+	schema, defaults, _, err := mold.LoadMoldFluxWithOres(reader.FS(), readerSearchPaths(reader, global))
+	if err != nil {
+		// An ore that fails to load must not break casts that never use it.
+		if os.Getenv("AILLOY_DEBUG") != "" {
+			log.Printf("debug: loading installed ores' flux: %v; using the mold's own", err)
+		}
+		defaults, err = reader.LoadFluxDefaults()
+		if err != nil {
+			defaults = map[string]any{}
+		}
+	}
+	if manifest != nil && len(manifest.Flux) > 0 {
+		defaults = mold.ApplyFluxDefaults(manifest.Flux, defaults)
+		if len(schema) == 0 {
+			schema = manifest.Flux
+		} else if file, _ := reader.LoadFluxSchema(); len(file) == 0 {
+			// Without flux.schema.yaml the inline vars are the mold's schema,
+			// so the ores' entries join them instead of replacing them.
+			if merged, _, merr := mold.MergeFluxSchema(manifest.Flux, []mold.OverlaySchema{{Source: "ores", Entries: schema}}); merr == nil {
+				schema = merged
+			}
+		}
+	}
+	flux := make(map[string]any, len(defaults))
+	for k, v := range defaults {
+		flux[k] = v
+	}
+	mold.ApplyManifestOutputDefault(flux, manifest)
+	return flux, schema
+}
+
 // loadCastFlux loads layered flux values using Helm-style precedence:
 // mold flux.yaml < mold.yaml schema defaults < persisted ~/.ailloy/flux/<slug>.yaml
 // < persisted ./.ailloy/flux/<slug>.yaml < -f files (left to right) < --set flags.
@@ -310,31 +347,8 @@ func resolveMoldReaderWithDefaultBranch(rawRef string) (*blanks.MoldReader, stri
 func loadCastFlux(reader *blanks.MoldReader, source string) (map[string]any, []mold.FluxVar, error) {
 	// Layers 1+2: ore-aware merge of mold.yaml flux schema, mold flux.yaml,
 	// and any installed ore overlays (mold-local → project → global).
-	mergedSchema, fluxDefaults, _, err := mold.LoadMoldFluxWithOres(reader.FS(), readerSearchPaths(reader, castGlobal))
-	if err != nil {
-		// Fall back to the legacy single-mold path so an ore-loading hiccup
-		// doesn't break ore-less casts.
-		fluxDefaults, err = reader.LoadFluxDefaults()
-		if err != nil {
-			fluxDefaults = make(map[string]any)
-		}
-	}
-	// Merge mold.yaml's in-line flux: schema in. LoadMoldFluxWithOres only
-	// reads the standalone flux.schema.yaml file; molds that declare their
-	// schema inline (no flux.schema.yaml on disk) still need their defaults.
 	manifest, _ := reader.LoadManifest()
-	if manifest != nil && len(manifest.Flux) > 0 {
-		fluxDefaults = mold.ApplyFluxDefaults(manifest.Flux, fluxDefaults)
-		if len(mergedSchema) == 0 {
-			mergedSchema = manifest.Flux
-		}
-	}
-
-	flux := make(map[string]any)
-	for k, v := range fluxDefaults {
-		flux[k] = v
-	}
-	mold.ApplyManifestOutputDefault(flux, manifest)
+	flux, mergedSchema := moldFluxBase(reader, manifest, castGlobal)
 
 	// Layer 3: persisted flux files written by the foundries TUI (global, then
 	// project — project wins on conflict). Layered before user-supplied -f so

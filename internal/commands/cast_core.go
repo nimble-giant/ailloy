@@ -264,28 +264,8 @@ func openMoldReaderForCore(ref string, global bool, logger *log.Logger) (*blanks
 // callers thread the schema into copyResolvedFilesWithSchema so ValidateFlux
 // sees ore.<name>.* entries.
 func layerFluxForCore(reader *blanks.MoldReader, source string, valueFiles, setOverrides []string, global bool) (map[string]any, []mold.FluxVar, error) {
-	mergedSchema, defaults, _, err := mold.LoadMoldFluxWithOres(reader.FS(), readerSearchPaths(reader, global))
-	if err != nil {
-		// Fall back to the legacy single-mold path.
-		defaults, err = reader.LoadFluxDefaults()
-		if err != nil {
-			defaults = make(map[string]any)
-		}
-	}
-	// Merge mold.yaml's in-line flux: schema in for molds that declare their
-	// schema inline rather than via a separate flux.schema.yaml.
 	manifest, _ := reader.LoadManifest()
-	if manifest != nil && len(manifest.Flux) > 0 {
-		defaults = mold.ApplyFluxDefaults(manifest.Flux, defaults)
-		if len(mergedSchema) == 0 {
-			mergedSchema = manifest.Flux
-		}
-	}
-	flux := make(map[string]any, len(defaults))
-	for k, v := range defaults {
-		flux[k] = v
-	}
-	mold.ApplyManifestOutputDefault(flux, manifest)
+	flux, mergedSchema := moldFluxBase(reader, manifest, global)
 	if persisted := mold.PersistedFluxPaths(source); len(persisted) > 0 {
 		overlay, perr := mold.LayerFluxFiles(persisted)
 		if perr != nil {

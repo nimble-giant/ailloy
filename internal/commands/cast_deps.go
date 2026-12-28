@@ -256,29 +256,11 @@ func castTransitiveDepsWith(fetcher depFetcher, rootResult *foundry.ResolveResul
 }
 
 // loadDepFlux computes the effective flux map for a transitive dep, mirroring
-// loadCastFlux's ordering but rooted in the dep's own defaults and seeded by
-// the parent's `with:` block + root --set/-f scoped to <depAlias>.*.
+// loadCastFlux's ordering: the dep's own defaults over the installed ores'
+// (moldFluxBase), then the parent's `with:` block and root --set scoped to
+// <depAlias>.*.
 func loadDepFlux(reader *blanks.MoldReader, manifest *mold.Mold, node *depgraph.Node, rootFlux map[string]any) (map[string]any, []mold.FluxVar, error) {
-	schema, defaults, _, err := mold.LoadMoldFluxWithOres(reader.FS(), readerSearchPaths(reader, castGlobal))
-	if err != nil {
-		schema = nil
-		defaults, err = reader.LoadFluxDefaults()
-		if err != nil {
-			defaults = map[string]any{}
-		}
-	}
-	if manifest != nil && len(manifest.Flux) > 0 {
-		defaults = mold.ApplyFluxDefaults(manifest.Flux, defaults)
-		if len(schema) == 0 {
-			schema = manifest.Flux
-		}
-	}
-
-	flux := make(map[string]any, len(defaults))
-	for k, v := range defaults {
-		flux[k] = v
-	}
-	mold.ApplyManifestOutputDefault(flux, manifest)
+	flux, schema := moldFluxBase(reader, manifest, castGlobal)
 
 	// Layer parent-supplied `with:` values.
 	for k, v := range node.With {
