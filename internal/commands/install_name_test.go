@@ -106,6 +106,18 @@ func assertNoDepInstall(t *testing.T, dirs ...string) {
 	}
 }
 
+// serveError returns the error message in a serve response's JSON body.
+func serveError(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Error
+}
+
 func wantNameRefusal(t *testing.T, err error, ref, name string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), ref) || !strings.Contains(err.Error(), strconv.Quote(name)+" is not a valid install name") {
@@ -251,13 +263,7 @@ func TestDepInstallName_AliasRefusedBeforeResolving(t *testing.T) {
 			if resp.StatusCode != http.StatusUnprocessableEntity {
 				t.Errorf("status = %d, want 422", resp.StatusCode)
 			}
-			var body struct {
-				Error string `json:"error"`
-			}
-			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-				t.Fatal(err)
-			}
-			return errors.New(body.Error)
+			return errors.New(serveError(t, resp))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -394,14 +400,8 @@ func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
 				b, _ := io.ReadAll(resp.Body)
 				t.Fatalf("status = %d (%s), want 422", resp.StatusCode, b)
 			}
-			var body struct {
-				Error string `json:"error"`
-			}
-			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(body.Error, "resolving mold dependencies: ") || !strings.Contains(body.Error, tc.ref) || !strings.Contains(body.Error, strconv.Quote(intoGitHooks)+" is not a valid install name") {
-				t.Errorf("error = %q, want the dependency refusal naming %s and %q", body.Error, tc.ref, intoGitHooks)
+			if msg := serveError(t, resp); !strings.Contains(msg, "resolving mold dependencies: ") || !strings.Contains(msg, tc.ref) || !strings.Contains(msg, strconv.Quote(intoGitHooks)+" is not a valid install name") {
+				t.Errorf("error = %q, want the dependency refusal naming %s and %q", msg, tc.ref, intoGitHooks)
 			}
 		})
 	}
@@ -439,19 +439,30 @@ func TestIngotAdd_RefusesBadPackageName(t *testing.T) {
 
 const recordedMoldKey = "github.com/example/other"
 
-// recordedInstallName is an ingot or ore installed.yaml records. installed
-// is its install dir's manifest for one whose install name is one path
-// segment, empty for one whose name leaves .ailloy/<kind>s/ for .git.
+// recordedInstallName is an ingot or ore installed.yaml records. refused
+// marks one whose install name leaves .ailloy/<kind>s/, which a removal must
+// refuse; installed is the install dir's manifest seeded for any other.
 type recordedInstallName struct {
 	name, kind string
+	refused    bool
 	entry      foundry.ArtifactEntry
 	installed  string
 }
 
+// installName is the directory rec is recorded under: its alias, else its name.
+func (rec recordedInstallName) installName() string {
+	if rec.entry.Alias != "" {
+		return rec.entry.Alias
+	}
+	return rec.entry.Name
+}
+
 var recordedInstallNames = []recordedInstallName{
-	{name: "ore alias", kind: "ore", entry: foundry.ArtifactEntry{Name: "evil", Alias: intoGit, Source: "github.com/example/evil-ore", Version: "1.0.0"}},
-	{name: "ore name", kind: "ore", entry: foundry.ArtifactEntry{Name: intoGit, Source: "github.com/example/evil-ore", Version: "1.0.0"}},
-	{name: "ingot name", kind: "ingot", entry: foundry.ArtifactEntry{Name: intoGit, Source: "github.com/example/evil-ingot", Version: "1.0.0"}},
+	{name: "ore alias", kind: "ore", refused: true, entry: foundry.ArtifactEntry{Name: "evil", Alias: intoGit, Source: "github.com/example/evil-ore", Version: "1.0.0"}},
+	{name: "ore name", kind: "ore", refused: true, entry: foundry.ArtifactEntry{Name: intoGit, Source: "github.com/example/evil-ore", Version: "1.0.0"}},
+	{name: "ingot name", kind: "ingot", refused: true, entry: foundry.ArtifactEntry{Name: intoGit, Source: "github.com/example/evil-ingot", Version: "1.0.0"}},
+	{name: "empty ore name", kind: "ore", refused: true, entry: foundry.ArtifactEntry{Source: "github.com/example/empty-ore", Version: "1.0.0"}},
+	{name: "ore alias dot-dot", kind: "ore", refused: true, entry: foundry.ArtifactEntry{Name: "dotdot", Alias: "..", Source: "github.com/example/dotdot-ore", Version: "1.0.0"}},
 	{name: "legacy ore alias", kind: "ore", entry: foundry.ArtifactEntry{Name: "legacy", Alias: "My-Status", Source: "github.com/example/legacy-ore", Version: "1.0.0"}, installed: ".ailloy/ores/My-Status/ore.yaml"},
 	{name: "ingot name in one segment", kind: "ingot", entry: foundry.ArtifactEntry{Name: "Team-Preamble", Source: "github.com/example/kit", Version: "1.0.0"}, installed: ".ailloy/ingots/Team-Preamble/ingot.yaml"},
 }
@@ -522,15 +533,15 @@ func assertRemoved(t *testing.T, project string, paths ...string) {
 	}
 }
 
-// checkRecordedRemoval checks a removal of rec: one whose install name leaves
-// .ailloy/<kind>s/ must be refused, naming the entry and its name, with every
-// seeded file left as it was; any other must succeed and remove rec's
-// install dir and the paths in removed, leaving .git as it was.
+// checkRecordedRemoval checks a removal of rec: a refused one must fail,
+// naming the entry and its install name, with every seeded file left as it
+// was; any other must succeed and remove rec's install dir and the paths in
+// removed, leaving .git as it was.
 func checkRecordedRemoval(t *testing.T, rec recordedInstallName, err error, project string, files map[string]string, removed ...string) {
 	t.Helper()
-	if rec.installed == "" {
-		if err == nil || !strings.Contains(err.Error(), rec.entry.Source) || !strings.Contains(err.Error(), strconv.Quote(intoGit)+" is not a valid install name") {
-			t.Fatalf("err = %v, want it to refuse %s for recorded install name %q", err, rec.entry.Source, intoGit)
+	if rec.refused {
+		if err == nil || !strings.Contains(err.Error(), rec.entry.Source) || !strings.Contains(err.Error(), strconv.Quote(rec.installName())+" is not a valid install name") {
+			t.Fatalf("err = %v, want it to refuse %s for recorded install name %q", err, rec.entry.Source, rec.installName())
 		}
 		assertFilesAsSeeded(t, project, files)
 		return
@@ -590,7 +601,7 @@ func TestUninstall_RefusesBeforeRemovingMoldFiles(t *testing.T) {
 				uninstallDryRun = dryRun
 				t.Cleanup(func() { uninstallDryRun = false })
 				err := runUninstall(uninstallCmd, []string{recordedMoldKey})
-				if dryRun && rec.installed != "" {
+				if dryRun && !rec.refused {
 					if err != nil {
 						t.Fatalf("uninstall --dry-run: %v", err)
 					}
@@ -616,11 +627,7 @@ func TestRemove_RefusesRecordedNameOutsideInstallDir(t *testing.T) {
 	for _, rec := range recordedInstallNames {
 		t.Run(rec.name, func(t *testing.T) {
 			project, files := seedRecordedInstall(t, rec, nil)
-			name := rec.entry.Name
-			if rec.entry.Alias != "" {
-				name = rec.entry.Alias
-			}
-			checkRecordedRemoval(t, rec, remove[rec.kind]([]string{name}), project, files)
+			checkRecordedRemoval(t, rec, remove[rec.kind]([]string{rec.installName()}), project, files)
 		})
 	}
 }

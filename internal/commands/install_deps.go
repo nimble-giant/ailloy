@@ -531,7 +531,7 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 		return nil
 	}
 	for _, p := range orphanPlans {
-		if err := checkRecordedInstallName(p.kind, p.source, p.installName); err != nil {
+		if err := checkRecordedInstallDir(p.kind, p.source, p.installName); err != nil {
 			return err
 		}
 	}
@@ -555,11 +555,11 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 	return nil
 }
 
-// checkRecordedInstallName refuses to remove an ingot or ore installed.yaml
+// checkRecordedInstallDir refuses to remove an ingot or ore installed.yaml
 // records under an install name that is not one path segment, since removing
 // .ailloy/<kind>s/<name> would remove something outside it. Legacy names that
 // are one segment but not valid for a new install pass.
-func checkRecordedInstallName(kind, source, name string) error {
+func checkRecordedInstallDir(kind, source, name string) error {
 	if err := mold.CheckInstallDir(name); err != nil {
 		return fmt.Errorf("installed %s %s: %w; nothing was removed", kind, source, err)
 	}
@@ -588,8 +588,13 @@ func stripDependent(s []string, target string) []string {
 // artifactInstallDir returns the on-disk install directory for an artifact of
 // the given kind and install-name. Project scope returns ".ailloy/<kind>s/<name>";
 // global scope returns "~/.ailloy/<kind>s/<name>". Returns an error if the home
-// directory cannot be resolved while in global mode.
+// directory cannot be resolved while in global mode, or if name is not one
+// path segment (mold.CheckInstallDir): every install or removal of an ingot or
+// ore builds its directory here, so no name can reach outside .ailloy/<kind>s/.
 func artifactInstallDir(kind, name string, global bool) (string, error) {
+	if err := mold.CheckInstallDir(name); err != nil {
+		return "", err
+	}
 	if !global {
 		return filepath.Join(".ailloy", kind+"s", name), nil
 	}
@@ -741,10 +746,10 @@ func cascadeUninstallArtifacts(manifestPath, moldKey string, global bool) error 
 
 type orphanArtifact struct{ kind, installName string }
 
-// cascadeOrphans strips moldKey from every ingot's and ore's dependents in
-// im, as RemoveDependent does, and returns the artifacts left without one.
-// It fails if any of them is recorded under an install name that is not one
-// path segment (checkRecordedInstallName).
+// cascadeOrphans removes moldKey from im with RemoveDependent and returns the
+// ingots and ores it leaves without a dependent. It fails if any of them is
+// recorded under an install name that is not one path segment
+// (checkRecordedInstallDir).
 func cascadeOrphans(im *foundry.InstalledManifest, moldKey string) ([]orphanArtifact, error) {
 	// Tag every artifact's identity with its kind up-front so we can recover
 	// the kind for orphans (RemoveDependent doesn't return that info).
@@ -767,7 +772,7 @@ func cascadeOrphans(im *foundry.InstalledManifest, moldKey string) ([]orphanArti
 		if o.Alias != "" {
 			installName = o.Alias
 		}
-		if err := checkRecordedInstallName(kind, o.Source, installName); err != nil {
+		if err := checkRecordedInstallDir(kind, o.Source, installName); err != nil {
 			return nil, err
 		}
 		orphans = append(orphans, orphanArtifact{kind: kind, installName: installName})

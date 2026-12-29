@@ -241,15 +241,10 @@ func installSingleIngot(fsys fs.FS, pkg mold.IngotPackage, result *foundry.Resol
 		effectiveSubpath = pkg.Subpath
 	}
 
-	baseRoot := filepath.Join(".ailloy", "ingots")
-	if global {
-		home, herr := os.UserHomeDir()
-		if herr != nil {
-			return foundry.ArtifactEntry{}, fmt.Errorf("determining home directory: %w", herr)
-		}
-		baseRoot = filepath.Join(home, ".ailloy", "ingots")
+	destDir, derr := artifactInstallDir("ingot", pkg.Name, global)
+	if derr != nil {
+		return foundry.ArtifactEntry{}, fmt.Errorf("determining install dir for ingot %s: %w", pkg.Name, derr)
 	}
-	destDir := filepath.Join(baseRoot, pkg.Name)
 	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return foundry.ArtifactEntry{}, fmt.Errorf("creating ingot directory: %w", err)
 	}

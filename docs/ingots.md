@@ -204,7 +204,7 @@ dependencies:
     version: "^1.0.0"
 ```
 
-Each ingot installs in `.ailloy/ingots/<name>/`, named by its `ingot.yaml` `name:`. The name must be one path segment: no `/`, `\` or `:`, not `.`, `..` or another name made only of dots and spaces, and not `.git` in any spelling a filesystem opens as that directory, such as `.GIT` or `GIT~1`. `ailloy cast`, `forge`, `temper` and `serve` refuse a mold whose ingot dependency has a package with any other name, and `ailloy ingot add` refuses such an ingot. Cast refuses before it installs any of the mold's dependencies, and `ingot add` before it installs any package.
+Each ingot installs in `.ailloy/ingots/<name>/`, named by its `ingot.yaml` `name:`. The name must be one path segment: no `/`, `\` or `:`, not `.`, `..` or another name made only of dots and spaces, and not `.git` in any spelling a filesystem opens as that directory, such as `.GIT` or `GIT~1`. `ailloy cast`, `forge`, `temper` and `serve` refuse a mold whose ingot dependency has a package with any other name, and `ailloy ingot add` refuses such an ingot. Cast checks every dependency it installs before it installs any of them, and `ingot add` checks every package before it installs any.
 
 ## Validating Ingots
 
