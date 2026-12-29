@@ -10,6 +10,8 @@ import (
 	"testing/fstest"
 )
 
+const opensGit = "opens .git"
+
 func TestCanonicalDest(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"./.github/workflows/a.yml", ".github/workflows/a.yml"},
@@ -23,6 +25,19 @@ func TestCanonicalDest(t *testing.T) {
 		{"docs/.GITHUB/x.md", "docs/.GITHUB/x.md"},
 		{".githubx/a.md", ".githubx/a.md"},
 		{".github/workflows-docs/a.md", ".github/workflows-docs/a.md"},
+		{".gitignore", ".gitignore"},
+		{".gitattributes", ".gitattributes"},
+		{".gitmodules", ".gitmodules"},
+		{".gitkeep", ".gitkeep"},
+		{"docs/.gitkeep", "docs/.gitkeep"},
+		{".gitlab-ci.yml", ".gitlab-ci.yml"},
+		{".git-blame-ignore-revs", ".git-blame-ignore-revs"},
+		{".gitx/a.md", ".gitx/a.md"},
+		{"..git/x.md", "..git/x.md"},
+		{".git~1/x.md", ".git~1/x.md"},
+		{"git/config", "git/config"},
+		{"docs/git~/x.md", "docs/git~/x.md"},
+		{"a/.git/../b.md", "a/b.md"},
 	} {
 		got, err := CanonicalDest(tc.in)
 		if err != nil || got != tc.want {
@@ -67,6 +82,31 @@ func TestCanonicalDest(t *testing.T) {
 		{".github/WORKFL~1/x.yml", workflowsAlias},
 		{".github/wor\u212aflows/x.yml", workflowsAlias},
 		{".github/workflow\u017f/x.yml", workflowsAlias},
+		{".git/hooks/pre-commit", opensGit},
+		{".git/config", opensGit},
+		{".git", opensGit},
+		{".git/", opensGit},
+		{"sub/.git/config", opensGit},
+		{"vendor/x/.git/hooks/post-checkout", opensGit},
+		{"docs/.git", opensGit},
+		{"./.git/config", opensGit},
+		{"x/../.git/config", opensGit},
+		{".GIT/hooks/pre-commit", opensGit},
+		{".Git/config", opensGit},
+		{".gİt/config", opensGit},
+		{".gıt/config", opensGit},
+		{".git./config", opensGit},
+		{".git /config", opensGit},
+		{".git. ./config", opensGit},
+		{"GIT~1/config", opensGit},
+		{"git~1/hooks/pre-commit", opensGit},
+		{"git~12/config", opensGit},
+		{".g\u200cit/config", opensGit},
+		{".git\u200d/config", opensGit},
+		{".gi\u206at/config", opensGit},
+		{"\ufeff.git/config", opensGit},
+		{"docs/.GIT/config", opensGit},
+		{".git::$INDEX_ALLOCATION/hooks/x", "backslashes and colons are not allowed"},
 	} {
 		got, err := CanonicalDest(tc.in)
 		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -166,6 +206,16 @@ func TestResolveFiles_RefusesAliasAndEscapingDests(t *testing.T) {
 		{"from entry alias", map[string]any{"f": map[string]any{"from": "ore/ns/o.yml", "dest": "GITHUB~1/workflows/o.yml"}},
 			[]OreSource{{Namespace: "ns", FS: oreFS}},
 			[]string{`"ore/ns/o.yml"`, `spell ".github"`}},
+		{"dir mapping into .git", map[string]any{"wf": ".git/hooks"}, nil,
+			[]string{`output for "wf/a.yml"`, `".git/hooks/a.yml"`, opensGit}},
+		{"string output .git", ".git", nil,
+			[]string{`".git/commands/x.md"`, opensGit}},
+		{"ore output into .git", map[string]any{"commands": ".claude/commands"},
+			[]OreSource{{Namespace: "ns", FS: oreFS, Output: map[string]any{"o.yml": ".git/config"}}},
+			[]string{`output for "o.yml"`, `".git/config"`, opensGit}},
+		{"from entry into .git", map[string]any{"f": map[string]any{"from": "ore/ns/o.yml", "dest": ".git/hooks/pre-commit"}},
+			[]OreSource{{Namespace: "ns", FS: oreFS}},
+			[]string{`"ore/ns/o.yml"`, `".git/hooks/pre-commit"`, opensGit}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ResolveFilesWithOreSources(tc.output, moldFS, tc.ores, TargetsFor(nil))
@@ -178,6 +228,42 @@ func TestResolveFiles_RefusesAliasAndEscapingDests(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Given a harness declared in flux whose agents surface is under .git
+// When a targets: entry expands for it and resolves
+// Then resolution refuses the expanded dest
+func TestResolveFiles_RefusesTargetsExpandedIntoGit(t *testing.T) {
+	flux := map[string]any{
+		"agent": map[string]any{"targets": []any{"rogue"}},
+		"ore": map[string]any{"agent_targets": map[string]any{
+			"enabled":   true,
+			"harnesses": map[string]any{"rogue": map[string]any{"agents": ".git/hooks"}},
+		}},
+		"output": map[string]any{"agents": map[string]any{"targets": "agents"}},
+	}
+	output, err := OutputFor(flux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moldFS := fstest.MapFS{"agents/pre-commit": &fstest.MapFile{Data: []byte("x")}}
+	_, err = ResolveFilesWithOreSources(output, moldFS, nil, TargetsFor(flux))
+	if err == nil || !strings.Contains(err.Error(), opensGit) || !strings.Contains(err.Error(), `".git/hooks/pre-commit"`) {
+		t.Fatalf("err = %v, want a refusal naming .git/hooks/pre-commit", err)
+	}
+}
+
+func TestNamesGit(t *testing.T) {
+	for _, seg := range []string{".git", ".GIT", ".git.", ".git ", ".git:x", ".git::$INDEX_ALLOCATION", "GIT~1", "git~7", ".g\u200cit", "\ufeff.git"} {
+		if !namesGit(seg) {
+			t.Errorf("namesGit(%q) = false, want true", seg)
+		}
+	}
+	for _, seg := range []string{".github", ".gitignore", ".gitkeep", "git", "git~", "git~a", ".git~1", "..git", "x.git"} {
+		if namesGit(seg) {
+			t.Errorf("namesGit(%q) = true, want false", seg)
+		}
 	}
 }
 

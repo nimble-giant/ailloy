@@ -14,6 +14,7 @@ import (
 const (
 	githubDir    = ".github"
 	workflowsDir = "workflows"
+	gitDir       = ".git"
 )
 
 // maxLinkHops bounds the symlinks LandsInWorkflows follows, as the kernel does.
@@ -25,6 +26,8 @@ const maxLinkHops = 40
 // that is absolute or leaves the project, holds a backslash or a colon
 // (Windows separators, drives and streams), or spells .github, or workflows
 // under it, the way only a case-insensitive or Windows filesystem reads it.
+// It also refuses a dest with any segment that a filesystem opens as .git,
+// where git runs hooks and reads its config.
 func CanonicalDest(dest string) (string, error) {
 	if dest == "" {
 		return "", errors.New("dest is empty")
@@ -41,6 +44,11 @@ func CanonicalDest(dest string) (string, error) {
 	}
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", fmt.Errorf("dest %q escapes the project", dest)
+	}
+	for seg := range strings.SplitSeq(clean, "/") {
+		if namesGit(seg) {
+			return "", fmt.Errorf("dest %q: %q opens .git, where git keeps its hooks and config; output never goes there", dest, seg)
+		}
 	}
 	segs := strings.SplitN(clean, "/", 3)
 	if segs[0] != githubDir && namesGitHub(segs[0]) {
@@ -59,6 +67,8 @@ func aliasError(dest, seg, name string) error {
 func namesGitHub(seg string) bool { return namesDir(seg, githubDir, "github~") }
 
 func namesWorkflows(seg string) bool { return namesDir(seg, workflowsDir, "workfl~") }
+
+func namesGit(seg string) bool { return namesDir(seg, gitDir, "git~") }
 
 // namesDir reports whether a path segment opens the directory name on some
 // filesystem: APFS and NTFS ignore case; Windows drops trailing dots and

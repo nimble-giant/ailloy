@@ -230,6 +230,152 @@ func TestOutputDest_AliasAndEscapeAreRefusedOnEveryCastPath(t *testing.T) {
 	}
 }
 
+// Given a project, or with --global a $HOME, whose .git holds an executable
+// pre-commit hook and a config, and a mold that maps a file into a .git
+// directory
+// When every disk cast path casts it, with or without workflows, and serve
+// renders it
+// Then each refuses with an error naming the dest before writing any of the
+// mold's files, and the hook and the configs are byte-identical
+func TestOutputDest_GitDirIsRefusedOnEveryCastPath(t *testing.T) {
+	const hook, config = "#!/bin/sh\necho original\n", "[core]\n\tbare = false\n"
+	seeded := map[string]string{".git/hooks/pre-commit": hook, ".git/config": config, "sub/.git/config": config}
+	seededPaths := make([]string, 0, len(seeded))
+	for p := range seeded {
+		seededPaths = append(seededPaths, p)
+	}
+	sort.Strings(seededPaths)
+	for _, tc := range []struct{ name, dest string }{
+		{"hook", ".git/hooks/pre-commit"},
+		{"config", ".git/config"},
+		{"case", ".GIT/hooks/pre-commit"},
+		{"short name", "GIT~1/hooks/pre-commit"},
+		{"nested", "sub/.git/config"},
+		{"non-canonical", "./.git/config"},
+	} {
+		output := map[string]string{"docs/guide.md": "docs/guide.md", "hooks/pre-commit": tc.dest}
+		for _, workflows := range []bool{false, true} {
+			for _, global := range []bool{false, true} {
+				for name, cast := range diskCasts {
+					t.Run(tc.name+"/"+name+"/"+castModeName(workflows, global), func(t *testing.T) {
+						root := filepath.Join(t.TempDir(), "root")
+						writeMoldTree(t, root, seeded)
+						hookPath := filepath.Join(root, ".git", "hooks", "pre-commit")
+						if err := os.Chmod(hookPath, 0o755); err != nil {
+							t.Fatal(err)
+						}
+						cwd := castRoot(t, root, global)
+						err := cast(t, writeDestMold(t, output), workflows, global)
+						if err == nil || !strings.Contains(err.Error(), "opens .git") || !strings.Contains(err.Error(), strconv.Quote(tc.dest)) {
+							t.Fatalf("err = %v, want it to name %q and say it opens .git", err, tc.dest)
+						}
+						if got := writtenFiles(t, root); !reflect.DeepEqual(got, seededPaths) {
+							t.Errorf("wrote %v, want only the seeded %v", got, seededPaths)
+						}
+						for p, want := range seeded {
+							if b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); string(b) != want {
+								t.Errorf("%s = %q, want it untouched", p, b)
+							}
+						}
+						fi, err := os.Stat(hookPath)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if fi.Mode().Perm() != 0o755 {
+							t.Errorf("hook mode = %v, want 0755", fi.Mode().Perm())
+						}
+						for _, dir := range []string{root, cwd} {
+							if _, err := os.Stat(filepath.Join(dir, ".ailloy")); !os.IsNotExist(err) {
+								t.Errorf("a refused cast left %s (stat err %v)", filepath.Join(dir, ".ailloy"), err)
+							}
+						}
+						if global {
+							if got := writtenFiles(t, cwd); len(got) != 0 {
+								t.Errorf("a --global cast wrote %v into the working directory", got)
+							}
+						}
+					})
+				}
+			}
+			t.Run(tc.name+"/serve/"+modeName(workflows), func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				resp := serveDestMold(t, writeDestMold(t, output), workflows)
+				if resp.StatusCode != http.StatusUnprocessableEntity {
+					t.Fatalf("status = %d, want 422", resp.StatusCode)
+				}
+				var body struct {
+					Error string `json:"error"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(body.Error, "resolving output files") || !strings.Contains(body.Error, "opens .git") || !strings.Contains(body.Error, strconv.Quote(tc.dest)) {
+					t.Errorf("error = %q, want the resolver's .git refusal naming %q", body.Error, tc.dest)
+				}
+			})
+		}
+	}
+}
+
+// Given a mold whose dests are git's own dotfiles outside .git
+// When every disk cast path casts it without workflows, and serve renders it
+// Then each file is written or returned as before
+func TestOutputDest_GitNamedFilesStillCast(t *testing.T) {
+	output := map[string]string{
+		"git/ignore":     ".gitignore",
+		"git/attributes": ".gitattributes",
+		"git/modules":    ".gitmodules",
+		"git/keep":       "docs/.gitkeep",
+	}
+	want := []string{".gitattributes", ".gitignore", ".gitmodules", "docs/.gitkeep"}
+	for name, cast := range diskCasts {
+		t.Run(name, func(t *testing.T) {
+			project := t.TempDir()
+			t.Chdir(project)
+			t.Setenv("HOME", t.TempDir())
+			if err := cast(t, writeDestMold(t, output), false, false); err != nil {
+				t.Fatalf("cast: %v", err)
+			}
+			if got := writtenFiles(t, project); !reflect.DeepEqual(got, want) {
+				t.Errorf("wrote %v, want %v", got, want)
+			}
+		})
+	}
+	t.Run("serve", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		if got := servedFiles(t, serveDestMold(t, writeDestMold(t, output), false)); !reflect.DeepEqual(got, want) {
+			t.Errorf("served %v, want %v", got, want)
+		}
+	})
+}
+
+// Given a mold that maps a file into .git
+// When forge writes to an output dir, or previews to stdout
+// Then it refuses with an error naming the dest and writes nothing
+func TestForge_RefusesGitDirDest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	moldDir := writeDestMold(t, map[string]string{"docs/guide.md": "docs/guide.md", "hooks/pre-commit": ".git/hooks/pre-commit"})
+	for _, tc := range []struct{ name, out string }{
+		{"output dir", filepath.Join(t.TempDir(), "out")},
+		{"stdout", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forgeOutputDir = tc.out
+			t.Cleanup(func() { forgeOutputDir = "" })
+			err := runForge(forgeCmd, []string{moldDir})
+			if err == nil || !strings.Contains(err.Error(), "opens .git") || !strings.Contains(err.Error(), strconv.Quote(".git/hooks/pre-commit")) {
+				t.Fatalf("err = %v, want it to name .git/hooks/pre-commit and say it opens .git", err)
+			}
+			if tc.out != "" {
+				if _, err := os.Stat(tc.out); !os.IsNotExist(err) {
+					t.Errorf("forge created %s (stat err %v)", tc.out, err)
+				}
+			}
+		})
+	}
+}
+
 // Given a project, or with --global a $HOME, where ci/ is a symlink to
 // .github, and a mold whose dest is spelled ci/workflows/e.yml
 // When a disk cast path casts it
