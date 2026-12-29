@@ -16,8 +16,8 @@ import (
 // Given a mold that maps a file into .git
 // When temper, smelt (tar and binary), the plugin generator and the plugin
 // casts process it
-// Then each fails with the resolver's refusal naming the dest, and none
-// leaves an artifact behind
+// Then each fails with the resolver's refusal naming the dest, and the ones
+// that package leave nothing behind
 func TestGitDirDest_IsRefusedByTemperSmeltAndPluginPaths(t *testing.T) {
 	const dest = ".git/hooks/pre-commit"
 	t.Setenv("HOME", t.TempDir())
