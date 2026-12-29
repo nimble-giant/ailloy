@@ -106,6 +106,7 @@ func TestCanonicalDest(t *testing.T) {
 		{".gi\u206at/config", opensGit},
 		{"\ufeff.git/config", opensGit},
 		{"docs/.GIT/config", opensGit},
+		{".GITHUB/.git/x", opensGit},
 		{".git::$INDEX_ALLOCATION/hooks/x", "backslashes and colons are not allowed"},
 	} {
 		got, err := CanonicalDest(tc.in)

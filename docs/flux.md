@@ -357,7 +357,7 @@ A destination is a path relative to the project root, written with forward slash
   - `.git` itself, or a spelling such as `.GIT`, `.git.` or `GIT~1`;
   - for example `.git/hooks/pre-commit` or `vendor/lib/.git/config`.
 
-  Git runs hooks and reads its config from there, so ailloy never writes into it, whatever flags you pass. `.gitignore`, `.gitattributes` and `.gitmodules` are fine.
+  Git runs hooks and reads its config from there, so no destination may point into it, whatever flags you pass. `.gitignore`, `.gitattributes` and `.gitmodules` are fine.
 
 Workflows still install only with `ailloy cast --with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project, and stops when it cannot check where a file would land.
 

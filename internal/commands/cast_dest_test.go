@@ -319,7 +319,7 @@ func TestOutputDest_GitDirIsRefusedOnEveryCastPath(t *testing.T) {
 
 // Given a mold whose dests are git's own dotfiles outside .git
 // When every disk cast path casts it without workflows, and serve renders it
-// Then each file is written or returned as before
+// Then each is written to disk, and serve returns each
 func TestOutputDest_GitNamedFilesStillCast(t *testing.T) {
 	output := map[string]string{
 		"git/ignore":     ".gitignore",
@@ -351,7 +351,7 @@ func TestOutputDest_GitNamedFilesStillCast(t *testing.T) {
 
 // Given a mold that maps a file into .git
 // When forge writes to an output dir, or previews to stdout
-// Then it refuses with an error naming the dest and writes nothing
+// Then it refuses with an error naming the dest, and creates no output dir
 func TestForge_RefusesGitDirDest(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(t.TempDir())
