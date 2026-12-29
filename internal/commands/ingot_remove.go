@@ -65,6 +65,9 @@ func runIngotRemove(_ *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("cannot remove ingot %q: still required by mold(s) %v; use --force to override or 'ailloy uninstall' on the mold", name, molds)
 	}
+	if err := checkRecordedInstallName("ingot", entry.Source, name); err != nil {
+		return err
+	}
 
 	baseDir := filepath.Join(".ailloy", "ingots", name)
 	if ingotRemoveGlobal {

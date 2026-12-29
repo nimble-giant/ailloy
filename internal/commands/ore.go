@@ -150,8 +150,8 @@ func runOreAdd(_ *cobra.Command, args []string) error {
 	if oreAddAlias != "" {
 		installName = oreAddAlias
 	}
-	if !isSnakeCase(installName) {
-		return fmt.Errorf("ore install name must be snake_case (lowercase + underscore), got %q", installName)
+	if err := mold.CheckInstallName("ore", installName); err != nil {
+		return err
 	}
 
 	// Determine destination root: project or global.
@@ -305,6 +305,9 @@ func runOreRemove(_ *cobra.Command, args []string) error {
 			}
 		}
 		return fmt.Errorf("cannot remove ore %q: still required by mold(s) %v; use --force to override or 'ailloy uninstall' on the mold", name, molds)
+	}
+	if err := checkRecordedInstallName("ore", entry.Source, name); err != nil {
+		return err
 	}
 
 	dir := filepath.Join(".ailloy", "ores", name)

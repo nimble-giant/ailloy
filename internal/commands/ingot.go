@@ -164,6 +164,11 @@ func installIngotsFromFS(fsys fs.FS, result *foundry.ResolveResult, global bool)
 	if len(pkgs) == 0 {
 		return fmt.Errorf("no ingot.yaml found at root or under ingots/<name>/")
 	}
+	for _, p := range pkgs {
+		if err := mold.CheckInstallName("ingot", p.Name); err != nil {
+			return fmt.Errorf("%s %w", ingotNameField(p), err)
+		}
+	}
 
 	// Read manifest once; we'll batch all package upserts before writing.
 	manifestPath := manifestPathFor(global)

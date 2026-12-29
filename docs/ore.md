@@ -337,7 +337,7 @@ The flux namespace an ore lands at — the `<X>` in `ore.<X>.*` — is resolved 
 3. **`namespace:` in `ore.yaml`** — publisher-declared canonical namespace.
 4. **`name:` in `ore.yaml`** — fallback when none of the above is set.
 
-Layers 1–2 also control the on-disk install dir name; layers 3–4 are layered on top by the resolver. Set `namespace:` when the package's external name differs from the canonical flux key (e.g. publish a package called `status_ore` that lands at `ore.status.*`). Omit it when the two are the same — temper warns about redundant `namespace:` fields.
+Layers 1–2 also control the on-disk install dir name; layers 3–4 are layered on top by the resolver. The install dir name, `as:` or `--as` when set and `name:` otherwise, must be snake_case: `ailloy ore add` refuses any other, and `cast`, `forge`, `temper` and `serve` refuse a mold whose ore dependency would install under one. Cast refuses before it installs any of the mold's dependencies. Set `namespace:` when the package's external name differs from the canonical flux key (e.g. publish a package called `status_ore` that lands at `ore.status.*`). Omit it when the two are the same — temper warns about redundant `namespace:` fields.
 
 ## Resolution Order
 

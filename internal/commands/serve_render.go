@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -66,6 +67,9 @@ func (r *serveRenderer) Render(ctx context.Context, req server.CastRequest) (*se
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, cerr
+		}
+		if errors.Is(err, mold.ErrInstallName) {
+			return nil, server.Errorf(http.StatusUnprocessableEntity, "resolving mold dependencies: %v", err)
 		}
 		return nil, server.Errorf(http.StatusBadGateway, "resolving mold dependencies: %v", err)
 	}
