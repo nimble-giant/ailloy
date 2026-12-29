@@ -16,7 +16,7 @@ const (
 	workflowsDir = "workflows"
 )
 
-// maxLinkHops bounds the symlinks WorkflowsAlias follows, as the kernel does.
+// maxLinkHops bounds the symlinks LandsInWorkflows follows, as the kernel does.
 const maxLinkHops = 40
 
 // CanonicalDest returns dest as the one project-relative slash path that the
@@ -91,37 +91,69 @@ func dropHFSIgnorable(r rune) rune {
 	return r
 }
 
-// WorkflowsAlias reports whether writing dest, a CanonicalDest path, under
-// root puts the file inside root's .github/workflows directory on this
+// DestRoot is a directory a cast writes its dests under, with the
+// .github/workflows directory inside it that the workflow gate guards.
+type DestRoot struct {
+	path   string
+	gh, wf os.FileInfo // path's .github and .github/workflows, nil when absent
+}
+
+// NewDestRoot resolves root to its real path and looks up its .github and
+// .github/workflows. It fails when root cannot be resolved, or either
+// directory cannot be looked up for a reason other than not existing, since
+// no write under root can be checked without them.
+func NewDestRoot(root string) (*DestRoot, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, err
+	}
+	r := &DestRoot{path: dir}
+	if r.gh, err = statIfExists(filepath.Join(dir, githubDir)); err != nil {
+		return nil, err
+	}
+	if r.gh != nil && r.gh.IsDir() {
+		if r.wf, err = statIfExists(filepath.Join(dir, githubDir, workflowsDir)); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+func statIfExists(p string) (os.FileInfo, error) {
+	fi, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return fi, err
+}
+
+// LandsInWorkflows reports whether writing dest, a CanonicalDest path, under
+// r puts the file inside r's .github/workflows directory on this
 // filesystem, whatever dest's spelling: through a symlink anywhere on the
 // path, the file itself included (writes follow even a dangling one), or a
 // spelling some filesystem reads as .github or workflows. A path it cannot
-// follow counts as landing there.
-func WorkflowsAlias(root, dest string) bool {
-	abs, err := filepath.Abs(root)
+// follow counts as landing there: when a lookup on the way fails for a
+// reason other than a missing name, a link cannot be read, or a chain of
+// links is too long to follow, it reports true with that error.
+func (r *DestRoot) LandsInWorkflows(dest string) (bool, error) {
+	target, err := landing(r.path, strings.Split(dest, "/"))
 	if err != nil {
-		return false
+		return true, err
 	}
-	realRoot, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return false
-	}
-	target, ok := landing(realRoot, strings.Split(dest, "/"))
-	if !ok {
-		return true
-	}
-	gh, _ := os.Stat(filepath.Join(realRoot, githubDir))
-	wf, _ := os.Stat(filepath.Join(realRoot, githubDir, workflowsDir))
-	return inWorkflows(realRoot, filepath.Dir(target), gh, wf)
+	return inWorkflows(r.path, filepath.Dir(target), r.gh, r.wf), nil
 }
 
 // landing returns the path that writing names under dir, a real directory,
 // creates or opens. It follows symlinks as the kernel does, the last one
 // included, applying ".." after each link to the directory it resolved to,
-// and keeps the names from the first one that cannot be looked up, which
-// MkdirAll and the write create. It reports false for a chain of links too
-// long to follow.
-func landing(dir string, names []string) (string, bool) {
+// and keeps the names from the first one that does not exist, which
+// MkdirAll and the write create. It fails on any other lookup error, on a
+// link it cannot read, and on a chain of links too long to follow.
+func landing(dir string, names []string) (string, error) {
 	hops := 0
 	for len(names) > 0 {
 		name := names[0]
@@ -135,24 +167,29 @@ func landing(dir string, names []string) (string, bool) {
 		}
 		next := filepath.Join(dir, name)
 		fi, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			return filepath.Join(append([]string{next}, names...)...), nil
+		}
 		if err != nil {
-			return filepath.Join(append([]string{next}, names...)...), true
+			return "", err
 		}
 		if fi.Mode()&fs.ModeSymlink == 0 {
 			dir = next
 			continue
 		}
-		hops++
+		if hops++; hops > maxLinkHops {
+			return "", fmt.Errorf("%s: too many levels of symbolic links", next)
+		}
 		link, err := os.Readlink(next)
-		if err != nil || hops > maxLinkHops {
-			return "", false
+		if err != nil {
+			return "", err
 		}
 		if v := filepath.VolumeName(link); v != "" || (link != "" && os.IsPathSeparator(link[0])) {
 			dir, link = v+string(filepath.Separator), link[len(v):]
 		}
 		names = append(strings.FieldsFunc(link, isSeparator), names...)
 	}
-	return dir, true
+	return dir, nil
 }
 
 func isSeparator(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }

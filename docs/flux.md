@@ -354,7 +354,7 @@ A destination is a path relative to the project root, written with forward slash
 - contains a backslash or a colon;
 - spells `.github` (or `workflows` inside it) any way other than exactly that, for example `.GITHUB/workflows`, `.github./workflows` or `GITHUB~1/workflows`. A case-insensitive or Windows filesystem reads those as the project's `.github/`.
 
-Workflows still install only with `ailloy cast --with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project.
+Workflows still install only with `ailloy cast --with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project, and stops when it cannot check where a file would land.
 
 ## Validation
 

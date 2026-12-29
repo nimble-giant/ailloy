@@ -271,6 +271,8 @@ func TestResolvedFile_WorkflowGated(t *testing.T) {
 		{ResolvedFile{DestPath: ".github/WORKFLOWS/x.yml", AgentTarget: true}, true},
 		{ResolvedFile{DestPath: ".github/workflows./x.yml", AgentTarget: true}, true},
 		{ResolvedFile{DestPath: ".github/WORKFL~1/x.yml", AgentTarget: true}, true},
+		{ResolvedFile{DestPath: ".github/wor\u212aflows/x.yml", AgentTarget: true}, true},
+		{ResolvedFile{DestPath: ".github/workflow\u017f/x.yml", AgentTarget: true}, true},
 		{ResolvedFile{DestPath: ".githubx/a.md"}, false},
 		{ResolvedFile{DestPath: "docs/.github/workflows/x.yml"}, false},
 		{ResolvedFile{DestPath: ".github/copilot-instructions.md", AgentTarget: true}, false},

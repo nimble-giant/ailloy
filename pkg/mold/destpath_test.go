@@ -3,6 +3,7 @@ package mold
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,12 +54,19 @@ func TestCanonicalDest(t *testing.T) {
 		{"GITHUB~1/workflows/x.yml", githubAlias},
 		{"github~12/x.md", githubAlias},
 		{".git\u200chub/workflows/x.yml", githubAlias},
+		{".git\u200fhub/x.md", githubAlias},
+		{".git\u202ahub/x.md", githubAlias},
+		{".git\u202ehub/x.md", githubAlias},
+		{".git\u206ahub/x.md", githubAlias},
+		{".git\u206fhub/x.md", githubAlias},
 		{"\ufeff.github/x.md", githubAlias},
 		{".github/WORKFLOWS/x.yml", workflowsAlias},
 		{".github/Workflows/x.yml", workflowsAlias},
 		{".github/workflows./x.yml", workflowsAlias},
 		{".github/workflows /x.yml", workflowsAlias},
 		{".github/WORKFL~1/x.yml", workflowsAlias},
+		{".github/wor\u212aflows/x.yml", workflowsAlias},
+		{".github/workflow\u017f/x.yml", workflowsAlias},
 	} {
 		got, err := CanonicalDest(tc.in)
 		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -193,7 +201,7 @@ func writeFile(t *testing.T, p string) {
 	}
 }
 
-func TestWorkflowsAlias(t *testing.T) {
+func TestLandsInWorkflows(t *testing.T) {
 	workflows := func(t *testing.T, root string) {
 		if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o750); err != nil {
 			t.Fatal(err)
@@ -265,10 +273,12 @@ func TestWorkflowsAlias(t *testing.T) {
 			}
 			symlink(t, ".github", filepath.Join(root, "ci"))
 		}, "ci/workflows/x.yml", true},
-		{"link loop fails closed", func(t *testing.T, root string) {
-			symlink(t, "b", filepath.Join(root, "a"))
-			symlink(t, "a", filepath.Join(root, "b"))
-		}, "a", true},
+		{"workflows alias not created yet", func(t *testing.T, root string) {
+			if err := os.MkdirAll(filepath.Join(root, ".github"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, ".github", filepath.Join(root, "ci"))
+		}, "ci/WORKFLOWS/x.yml", true},
 		{"workflows by its real path, with .github a link", func(t *testing.T, root string) {
 			if err := os.MkdirAll(filepath.Join(root, ".config", "gh", "workflows"), 0o750); err != nil {
 				t.Fatal(err)
@@ -290,21 +300,113 @@ func TestWorkflowsAlias(t *testing.T) {
 		}, "ext/workflows/x.yml", false},
 		{"plain path", workflows, "docs/x.md", false},
 		{"no .github", func(t *testing.T, root string) {}, "ci/workflows/x.yml", false},
+		{".github a regular file", func(t *testing.T, root string) {
+			writeFile(t, filepath.Join(root, ".github"))
+		}, "docs/x.md", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			tc.setup(t, root)
-			if got := WorkflowsAlias(root, tc.dest); got != tc.want {
-				t.Errorf("WorkflowsAlias(%q) = %v, want %v", tc.dest, got, tc.want)
+			r, err := NewDestRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := r.LandsInWorkflows(tc.dest); got != tc.want || err != nil {
+				t.Errorf("LandsInWorkflows(%q) = %v, %v; want %v", tc.dest, got, err, tc.want)
 			}
 		})
 	}
 }
 
+// Given a dest whose path cannot be followed: a link loop, or a name under a
+// regular file
+// When where it lands is checked
+// Then the check reports true with the error, rather than calling it safe
+func TestLandsInWorkflows_FailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(t *testing.T, root string)
+		dest    string
+		wantErr string
+	}{
+		{"link loop", func(t *testing.T, root string) {
+			symlink(t, "b", filepath.Join(root, "a"))
+			symlink(t, "a", filepath.Join(root, "b"))
+		}, "a", "too many levels of symbolic links"},
+		{"name under a regular file", func(t *testing.T, root string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows reports a name under a regular file as missing")
+			}
+			writeFile(t, filepath.Join(root, "notes"))
+		}, "notes/x.yml", "not a directory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			tc.setup(t, root)
+			r, err := NewDestRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := r.LandsInWorkflows(tc.dest); !got || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("LandsInWorkflows(%q) = %v, %v; want true and an error saying %q", tc.dest, got, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func unsearchable(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+}
+
+// Given a cast root that cannot be resolved, or whose .github/workflows
+// cannot be looked up
+// When it is resolved for the workflow check
+// Then NewDestRoot fails, so no write under it goes unchecked
+func TestNewDestRoot_FailsClosed(t *testing.T) {
+	t.Run("missing root", func(t *testing.T) {
+		if _, err := NewDestRoot(filepath.Join(t.TempDir(), "missing")); err == nil {
+			t.Error("NewDestRoot succeeded for a root that does not exist")
+		}
+	})
+	t.Run("working directory under an unsearchable parent", func(t *testing.T) {
+		parent := filepath.Join(t.TempDir(), "p")
+		root := filepath.Join(parent, "root")
+		if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, ".github", filepath.Join(root, "ci"))
+		t.Chdir(root)
+		unsearchable(t, parent)
+		if _, err := os.Stat("ci/workflows"); err != nil {
+			t.Fatalf("relative lookup failed, so the write would fail too: %v", err)
+		}
+		if _, err := NewDestRoot("."); err == nil {
+			t.Error(`NewDestRoot(".") succeeded with the root's parent unsearchable; a cwd-relative write still lands in .github/workflows`)
+		}
+	})
+	t.Run("unsearchable .github", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		unsearchable(t, filepath.Join(root, ".github"))
+		if _, err := NewDestRoot(root); err == nil {
+			t.Error("NewDestRoot succeeded with .github/workflows impossible to look up")
+		}
+	})
+}
+
 // The real filesystem check, on a filesystem that folds case (macOS, Windows).
 // Linux CI pins the same spellings without a filesystem through
 // TestCanonicalDest and TestResolvedFile_WorkflowGated.
-func TestWorkflowsAlias_CaseInsensitiveFilesystem(t *testing.T) {
+func TestLandsInWorkflows_CaseInsensitiveFilesystem(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "probe"))
 	if _, err := os.Stat(filepath.Join(root, "PROBE")); err != nil {
@@ -313,9 +415,13 @@ func TestWorkflowsAlias_CaseInsensitiveFilesystem(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	r, err := NewDestRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, dest := range []string{".GITHUB/workflows/x.yml", ".github/WORKFLOWS/x.yml", ".Github/Workflows/x.yml"} {
-		if !WorkflowsAlias(root, dest) {
-			t.Errorf("WorkflowsAlias(%q) = false on a case-insensitive filesystem", dest)
+		if got, err := r.LandsInWorkflows(dest); !got || err != nil {
+			t.Errorf("LandsInWorkflows(%q) = %v, %v on a case-insensitive filesystem; want true", dest, got, err)
 		}
 	}
 }
