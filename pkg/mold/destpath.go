@@ -100,8 +100,9 @@ type DestRoot struct {
 
 // NewDestRoot resolves root to its real path and looks up its .github and
 // .github/workflows. It fails when root cannot be resolved, or either
-// directory cannot be looked up for a reason other than not existing, since
-// no write under root can be checked without them.
+// directory cannot be looked up for a reason other than not existing or is a
+// link to a path that does not exist, which a write would create, since no
+// write under root can be checked without them.
 func NewDestRoot(root string) (*DestRoot, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -126,6 +127,9 @@ func NewDestRoot(root string) (*DestRoot, error) {
 func statIfExists(p string) (os.FileInfo, error) {
 	fi, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
+		if _, lerr := os.Lstat(p); lerr == nil {
+			return nil, fmt.Errorf("%s is a link to a path that does not exist", p)
+		}
 		return nil, nil
 	}
 	return fi, err
@@ -138,8 +142,13 @@ func statIfExists(p string) (os.FileInfo, error) {
 // spelling some filesystem reads as .github or workflows. A path it cannot
 // follow counts as landing there: when a lookup on the way fails for a
 // reason other than a missing name, a link cannot be read, or a chain of
-// links is too long to follow, it reports true with that error.
+// links is too long to follow, it reports true with that error. So does a
+// dest that is not a relative slash path: empty, absolute, or holding a
+// backslash or a colon.
 func (r *DestRoot) LandsInWorkflows(dest string) (bool, error) {
+	if dest == "" || strings.HasPrefix(dest, "/") || strings.ContainsAny(dest, `\:`) {
+		return true, fmt.Errorf("dest %q is not a relative slash path", dest)
+	}
 	target, err := landing(r.path, strings.Split(dest, "/"))
 	if err != nil {
 		return true, err
@@ -197,15 +206,21 @@ func isSeparator(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(u
 // inWorkflows reports whether dir, a real path, is root's .github/workflows
 // or inside it. gh and wf are root's own .github and .github/workflows, nil
 // when absent. Matching by file identity catches every path this filesystem
-// resolves to them, junctions and mounts included; the names cover a
-// workflows directory that does not exist yet.
+// resolves to them, junctions and mounts included. Names cover a workflows
+// directory that does not exist yet: a name that folds to workflows directly
+// in a directory that is .github by identity, as through a linked .github,
+// or in a first directory under root whose name folds to .github.
 func inWorkflows(root, dir string, gh, wf os.FileInfo) bool {
 	for a := dir; ; a = filepath.Dir(a) {
 		if sameFile(a, wf) {
 			return true
 		}
-		if filepath.Dir(a) == a {
+		p := filepath.Dir(a)
+		if p == a {
 			break
+		}
+		if namesWorkflows(filepath.Base(a)) && sameFile(p, gh) {
+			return true
 		}
 	}
 	rel, err := filepath.Rel(root, dir)
@@ -216,7 +231,7 @@ func inWorkflows(root, dir string, gh, wf os.FileInfo) bool {
 	if len(segs) < 2 || segs[0] == ".." {
 		return false
 	}
-	return (sameFile(filepath.Join(root, segs[0]), gh) || namesGitHub(segs[0])) && namesWorkflows(segs[1])
+	return namesGitHub(segs[0]) && namesWorkflows(segs[1])
 }
 
 func sameFile(p string, want os.FileInfo) bool {

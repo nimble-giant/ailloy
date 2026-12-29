@@ -285,6 +285,16 @@ func TestLandsInWorkflows(t *testing.T) {
 			}
 			symlink(t, ".config/gh", filepath.Join(root, ".github"))
 		}, ".config/gh/workflows/x.yml", true},
+		{"linked .github, workflows not created yet", func(t *testing.T, root string) {
+			if err := os.MkdirAll(filepath.Join(root, "config", "gh"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, "config/gh", filepath.Join(root, ".github"))
+		}, "config/gh/workflows/x.yml", true},
+		{"link into a .github linked outside the root, workflows not created yet", func(t *testing.T, root string) {
+			symlink(t, t.TempDir(), filepath.Join(root, ".github"))
+			symlink(t, ".github", filepath.Join(root, "ci"))
+		}, "ci/workflows/x.yml", true},
 		{"spelled path", workflows, ".github/workflows/x.yml", true},
 		{"file link elsewhere in .github", func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, ".github", "copilot-instructions.md"))
@@ -319,16 +329,21 @@ func TestLandsInWorkflows(t *testing.T) {
 }
 
 // Given a dest whose path cannot be followed: a link loop, or a name under a
-// regular file
+// regular file; or a dest that is not a relative slash path
 // When where it lands is checked
 // Then the check reports true with the error, rather than calling it safe
 func TestLandsInWorkflows_FailsClosed(t *testing.T) {
+	none := func(*testing.T, string) {}
 	for _, tc := range []struct {
 		name    string
 		setup   func(t *testing.T, root string)
 		dest    string
 		wantErr string
 	}{
+		{"empty dest", none, "", "not a relative slash path"},
+		{"absolute dest", none, "/x/.github/workflows/x.yml", "not a relative slash path"},
+		{"backslash", none, `.github\workflows\x.yml`, "not a relative slash path"},
+		{"colon", none, ".github:x/workflows/x.yml", "not a relative slash path"},
 		{"link loop", func(t *testing.T, root string) {
 			symlink(t, "b", filepath.Join(root, "a"))
 			symlink(t, "a", filepath.Join(root, "b"))
@@ -365,8 +380,8 @@ func unsearchable(t *testing.T, dir string) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
 }
 
-// Given a cast root that cannot be resolved, or whose .github/workflows
-// cannot be looked up
+// Given a cast root that cannot be resolved, whose .github/workflows cannot
+// be looked up, or whose .github or .github/workflows is a dangling link
 // When it is resolved for the workflow check
 // Then NewDestRoot fails, so no write under it goes unchecked
 func TestNewDestRoot_FailsClosed(t *testing.T) {
@@ -399,6 +414,20 @@ func TestNewDestRoot_FailsClosed(t *testing.T) {
 		unsearchable(t, filepath.Join(root, ".github"))
 		if _, err := NewDestRoot(root); err == nil {
 			t.Error("NewDestRoot succeeded with .github/workflows impossible to look up")
+		}
+	})
+	t.Run("dangling .github link", func(t *testing.T) {
+		root := t.TempDir()
+		symlink(t, "config/gh", filepath.Join(root, ".github"))
+		if _, err := NewDestRoot(root); err == nil || !strings.Contains(err.Error(), "is a link to a path that does not exist") {
+			t.Errorf("NewDestRoot with .github a link to a path that does not exist: err = %v, want it named", err)
+		}
+	})
+	t.Run("dangling .github/workflows link", func(t *testing.T) {
+		root := t.TempDir()
+		symlink(t, "../wfdir", filepath.Join(root, ".github", "workflows"))
+		if _, err := NewDestRoot(root); err == nil || !strings.Contains(err.Error(), "is a link to a path that does not exist") {
+			t.Errorf("NewDestRoot with .github/workflows a link to a path that does not exist: err = %v, want it named", err)
 		}
 	})
 }
