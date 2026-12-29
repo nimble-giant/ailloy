@@ -423,6 +423,36 @@ func TestLandsInWorkflows_NamesUnderRootSpelling(t *testing.T) {
 	}
 }
 
+// Given a cast root reached through a symlink, as a working directory entered
+// through a link is, and a link in it that climbs out by the root's real
+// parent and back in
+// When a dest goes through that link into .github/workflows
+// Then it lands there: ".." in a link climbs from the root's real path, as
+// the kernel's does, not from the spelling the root was reached by
+func TestLandsInWorkflows_RootReachedThroughLink(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(parent, "real", "proj")
+	if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "link")
+	symlink(t, filepath.Join("real", "proj"), link)
+	symlink(t, filepath.Join("..", "proj", ".github"), filepath.Join(root, "x"))
+	t.Chdir(link) // also sets PWD, which os.Getwd returns
+	for _, spelled := range []string{link, "."} {
+		r, err := NewDestRoot(spelled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.LandsInWorkflows("x/workflows/e.yml"); !got || err != nil {
+			t.Errorf("NewDestRoot(%q).LandsInWorkflows(x/workflows/e.yml) = %v, %v with the root reached through a link; want true", spelled, got, err)
+		}
+	}
+}
+
 // Given a dest whose path cannot be followed: a link loop, or a name under a
 // regular file; or a dest that is not a relative slash path
 // When where it lands is checked

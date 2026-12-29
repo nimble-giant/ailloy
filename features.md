@@ -29,7 +29,7 @@ Renders a mold's blanks with resolved flux and writes them to destination paths 
   - through an existing symlink anywhere on its path, followed as the kernel does (`..` after a link included), the file itself included (dangling too);
   - into a directory that is `.github/workflows/` by file identity (a junction, a mount, a linked `.github`), also before `workflows/` exists, as a `workflows` name in a directory that is `.github` by identity;
   - or under names `WorkflowGated` folds onto `.github/workflows` in the cast root, also before `.github` exists, however a link or the working directory spells the root's path (a case variant, a firmlink, an 8.3 name, a bind mount).
-- They also refuse when they cannot check where a file lands:
+- Without `--with-workflows`, they also refuse when they cannot check where a file lands (with it, nothing is checked):
   - the cast root (the working directory, or `$HOME` with `--global`) does not resolve;
   - its `.github` or `.github/workflows` is a link to a path that does not exist;
   - a lookup of its `.github`, its `.github/workflows` or a name on the dest's path fails for a reason other than not existing;

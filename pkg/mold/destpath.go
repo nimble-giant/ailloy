@@ -213,13 +213,15 @@ func isSeparator(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(u
 // inWorkflows reports whether dir, a real path, is the .github/workflows of
 // r's root or inside it. Matching by file identity catches every path this
 // filesystem resolves to it, junctions and mounts included. Names cover a
-// workflows directory that does not exist yet: a name that folds to workflows
-// directly in a directory that is .github by identity, as through a linked
-// .github; or directly in a directory whose name folds to .github, directly in
-// the root by identity, however a link or the working directory spells the
-// root (a case variant, a firmlink, an 8.3 name, a bind mount); or in a first
-// directory under the root's own spelling whose name folds to .github, which
-// needs no lookup.
+// workflows directory that does not exist yet, a name that folds to workflows
+// directly in:
+//   - a directory that is .github by identity, as through a linked .github;
+//   - a directory whose name folds to .github, directly in the root by
+//     identity, however a link or the working directory spells the root (a
+//     case variant, a firmlink, an 8.3 name, a bind mount);
+//   - a directory whose name folds to .github, directly in the root as r
+//     spells it. This needs no lookup, so it still holds when the root cannot
+//     be looked up again.
 func (r *DestRoot) inWorkflows(dir string) bool {
 	for a := dir; ; a = filepath.Dir(a) {
 		if sameFile(a, r.wf) {
