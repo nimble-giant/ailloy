@@ -177,15 +177,9 @@ func castTransitiveDepsWith(fetcher depFetcher, rootResult *foundry.ResolveResul
 			return fmt.Errorf("resolving output files for %s: %w", node.Key, err)
 		}
 
-		var filesToCast []mold.ResolvedFile
-		for _, rf := range resolved {
-			if !withWorkflows && rf.WorkflowGated() {
-				continue
-			}
-			if destPrefix != "" {
-				rf.DestPath = filepath.Join(destPrefix, rf.DestPath)
-			}
-			filesToCast = append(filesToCast, rf)
+		filesToCast, err := castableFiles(resolved, withWorkflows, destPrefix)
+		if err != nil {
+			return fmt.Errorf("casting %s: %w", node.Key, err)
 		}
 
 		// Create destination directories for this dep's outputs.

@@ -346,6 +346,16 @@ For more multi-tool targeting patterns, see [Targeting Different AI Tools](blank
 
 The `ingots/` directory and hidden directories (starting with `.`) are always excluded from output resolution.
 
+### Destination paths
+
+A destination is a path relative to the project root, written with forward slashes. Ailloy cleans it before use, so `./AGENTS.md` and `docs/../AGENTS.md` both install, and are recorded, as `AGENTS.md`. Resolution stops with an error, in `cast`, `forge`, `temper`, `smelt` and `serve`, for a destination that:
+
+- is absolute, or climbs out of the project (`../shared/x.md`);
+- contains a backslash or a colon;
+- spells `.github` (or `workflows` inside it) any way other than exactly that, for example `.GITHUB/workflows`, `.github./workflows` or `GITHUB~1/workflows`. A case-insensitive or Windows filesystem reads those as the project's `.github/`.
+
+Workflows still install only with `ailloy cast --with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project.
+
 ## Validation
 
 When a `flux.schema.yaml` (or `mold.yaml` `flux:` section) is present, Ailloy validates flux values during `cast` and `forge`:

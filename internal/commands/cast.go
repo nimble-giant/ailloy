@@ -477,17 +477,9 @@ func castProject(reader *blanks.MoldReader, source string) error {
 		return fmt.Errorf("failed to resolve output files: %w", err)
 	}
 
-	// Filter out workflow files unless --with-workflows is set.
-	var filesToCast []mold.ResolvedFile
-	for _, rf := range resolved {
-		if !withWorkflows && rf.WorkflowGated() {
-			continue
-		}
-		// Prefix dest paths for global installs.
-		if destPrefix != "" {
-			rf.DestPath = filepath.Join(destPrefix, rf.DestPath)
-		}
-		filesToCast = append(filesToCast, rf)
+	filesToCast, err := castableFiles(resolved, withWorkflows, destPrefix)
+	if err != nil {
+		return err
 	}
 
 	// Collect unique output directories.
