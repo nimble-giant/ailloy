@@ -95,14 +95,16 @@ func dropHFSIgnorable(r rune) rune {
 // .github/workflows directory inside it that the workflow gate guards.
 type DestRoot struct {
 	path   string
+	fi     os.FileInfo // path itself, which a link may reach under another spelling
 	gh, wf os.FileInfo // path's .github and .github/workflows, nil when absent
 }
 
-// NewDestRoot resolves root to its real path and looks up its .github and
-// .github/workflows. It fails when root cannot be resolved, or either
-// directory cannot be looked up for a reason other than not existing or is a
-// link to a path that does not exist, which a write would create, since no
-// write under root can be checked without them.
+// NewDestRoot resolves root to its real path and looks up root, its .github
+// and its .github/workflows; no write under root can be checked without them.
+// It fails when root cannot be resolved or looked up, when a lookup of
+// .github or .github/workflows fails for a reason other than not existing, or
+// when either is a link to a path that does not exist, since a write would
+// create that path.
 func NewDestRoot(root string) (*DestRoot, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -112,7 +114,11 @@ func NewDestRoot(root string) (*DestRoot, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &DestRoot{path: dir}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	r := &DestRoot{path: dir, fi: fi}
 	if r.gh, err = statIfExists(filepath.Join(dir, githubDir)); err != nil {
 		return nil, err
 	}
@@ -127,6 +133,7 @@ func NewDestRoot(root string) (*DestRoot, error) {
 func statIfExists(p string) (os.FileInfo, error) {
 	fi, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
+		// Any entry, not only ModeSymlink: Go reports a Windows junction as ModeIrregular.
 		if _, lerr := os.Lstat(p); lerr == nil {
 			return nil, fmt.Errorf("%s is a link to a path that does not exist", p)
 		}
@@ -153,7 +160,7 @@ func (r *DestRoot) LandsInWorkflows(dest string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	return inWorkflows(r.path, filepath.Dir(target), r.gh, r.wf), nil
+	return r.inWorkflows(filepath.Dir(target)), nil
 }
 
 // landing returns the path that writing names under dir, a real directory,
@@ -203,27 +210,35 @@ func landing(dir string, names []string) (string, error) {
 
 func isSeparator(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
 
-// inWorkflows reports whether dir, a real path, is root's .github/workflows
-// or inside it. gh and wf are root's own .github and .github/workflows, nil
-// when absent. Matching by file identity catches every path this filesystem
-// resolves to them, junctions and mounts included. Names cover a workflows
-// directory that does not exist yet: a name that folds to workflows directly
-// in a directory that is .github by identity, as through a linked .github,
-// or in a first directory under root whose name folds to .github.
-func inWorkflows(root, dir string, gh, wf os.FileInfo) bool {
+// inWorkflows reports whether dir, a real path, is the .github/workflows of
+// r's root or inside it. Matching by file identity catches every path this
+// filesystem resolves to it, junctions and mounts included. Names cover a
+// workflows directory that does not exist yet: a name that folds to workflows
+// directly in a directory that is .github by identity, as through a linked
+// .github; or directly in a directory whose name folds to .github, directly in
+// the root by identity, however a link or the working directory spells the
+// root (a case variant, a firmlink, an 8.3 name, a bind mount); or in a first
+// directory under the root's own spelling whose name folds to .github, which
+// needs no lookup.
+func (r *DestRoot) inWorkflows(dir string) bool {
 	for a := dir; ; a = filepath.Dir(a) {
-		if sameFile(a, wf) {
+		if sameFile(a, r.wf) {
 			return true
 		}
 		p := filepath.Dir(a)
 		if p == a {
 			break
 		}
-		if namesWorkflows(filepath.Base(a)) && sameFile(p, gh) {
-			return true
+		if namesWorkflows(filepath.Base(a)) {
+			if sameFile(p, r.gh) {
+				return true
+			}
+			if namesGitHub(filepath.Base(p)) && sameFile(filepath.Dir(p), r.fi) {
+				return true
+			}
 		}
 	}
-	rel, err := filepath.Rel(root, dir)
+	rel, err := filepath.Rel(r.path, dir)
 	if err != nil {
 		return false
 	}

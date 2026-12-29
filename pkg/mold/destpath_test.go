@@ -295,6 +295,18 @@ func TestLandsInWorkflows(t *testing.T) {
 			symlink(t, t.TempDir(), filepath.Join(root, ".github"))
 			symlink(t, ".github", filepath.Join(root, "ci"))
 		}, "ci/workflows/x.yml", true},
+		{"linked .github, workflows alias not created yet", func(t *testing.T, root string) {
+			if err := os.MkdirAll(filepath.Join(root, "config", "gh"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, "config/gh", filepath.Join(root, ".github"))
+		}, "config/gh/WORKFLOWS/x.yml", true},
+		{"workflows alias under a .github not created yet", func(t *testing.T, root string) {
+			symlink(t, ".", filepath.Join(root, "ci"))
+		}, "ci/.github/WORKFLOWS/x.yml", true},
+		{".github alias not created yet", func(t *testing.T, root string) {
+			symlink(t, ".", filepath.Join(root, "ci"))
+		}, "ci/.GITHUB/workflows/x.yml", true},
 		{"spelled path", workflows, ".github/workflows/x.yml", true},
 		{"file link elsewhere in .github", func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, ".github", "copilot-instructions.md"))
@@ -325,6 +337,89 @@ func TestLandsInWorkflows(t *testing.T) {
 				t.Errorf("LandsInWorkflows(%q) = %v, %v; want %v", tc.dest, got, err, tc.want)
 			}
 		})
+	}
+}
+
+// Given a cast root with no .github yet, spelled other than the way a link
+// in it reaches the root (on macOS and Windows a case variant, a firmlink or
+// an 8.3 name; a symlink to the root stands in for one here, so the test runs
+// on Linux CI too)
+// When a dest goes through that link into the root's .github/workflows
+// Then it lands there: the mold's own .github/ agent files create .github
+// before that write, and MkdirAll then creates workflows through the link;
+// the same names anywhere but directly in the root do not
+func TestLandsInWorkflows_RootSpelledAnotherWay(t *testing.T) {
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	symlink(t, rootDir, alias)
+	symlink(t, filepath.Join(rootDir, ".github"), filepath.Join(rootDir, "x"))
+	symlink(t, filepath.Join(rootDir, ".GITHUB"), filepath.Join(rootDir, "y"))
+	symlink(t, rootDir, filepath.Join(rootDir, "self"))
+	r, err := NewDestRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.path = alias // as NewDestRoot keeps a working directory typed in another case
+	for _, tc := range []struct {
+		dest string
+		want bool
+	}{
+		{"x/workflows/e.yml", true},
+		{"x/WORKFLOWS/e.yml", true},
+		{"y/workflows/e.yml", true},
+		{"self/.github/workflows/e.yml", true},
+		{"x/agents/a.md", false},
+		{"self/workflows/e.md", false},
+		{"self/docs/.github/workflows/e.md", false},
+	} {
+		if got, err := r.LandsInWorkflows(tc.dest); got != tc.want || err != nil {
+			t.Errorf("LandsInWorkflows(%q) = %v, %v with the root spelled another way; want %v", tc.dest, got, err, tc.want)
+		}
+	}
+}
+
+// The same on a filesystem that folds case: a link that climbs out of the
+// project and back in through a case variant of its name.
+func TestLandsInWorkflows_CaseVariantOfRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "proj")
+	if err := os.Mkdir(root, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "PROJ")); err != nil {
+		t.Skip("temp dir is case-sensitive")
+	}
+	symlink(t, filepath.Join("..", "PROJ", ".github"), filepath.Join(root, "x"))
+	r, err := NewDestRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.LandsInWorkflows("x/workflows/e.yml"); !got || err != nil {
+		t.Errorf("LandsInWorkflows(x/workflows/e.yml) = %v, %v through ../PROJ/.github; want true", got, err)
+	}
+}
+
+// Given a dest that a link puts under names that fold to .github/workflows
+// first under the cast root as the root is spelled, with no .github yet
+// When the root's identity is not there to match (nil here, as when looking
+// the root up again fails)
+// Then the names alone still count: under the root's own spelling they need
+// no lookup
+func TestLandsInWorkflows_NamesUnderRootSpelling(t *testing.T) {
+	root := t.TempDir()
+	symlink(t, ".", filepath.Join(root, "ci"))
+	r, err := NewDestRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fi = nil
+	for _, dest := range []string{"ci/.github/workflows/x.yml", "ci/.github/WORKFLOWS/x.yml", "ci/.GITHUB/workflows/x.yml"} {
+		if got, err := r.LandsInWorkflows(dest); !got || err != nil {
+			t.Errorf("LandsInWorkflows(%q) = %v, %v without the root's identity; want true", dest, got, err)
+		}
 	}
 }
 
