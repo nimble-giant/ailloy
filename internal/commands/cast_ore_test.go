@@ -322,6 +322,38 @@ func TestInstallDeclaredDeps_RejectsLocalDepFromRemoteMold(t *testing.T) {
 	}
 }
 
+// Given a mold resolved from a remote source whose first dependency is a
+// valid remote ore and whose second is a local path
+// When its deps are installed
+// Then the local path is refused before either is installed: the remote ore
+// is not installed and nothing is recorded
+func TestInstallDeclaredDeps_LocalDepRefusedBeforeAnyDepInstalls(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fetches its ore from a local git repo; skipping in -short mode")
+	}
+	serveMoldRepos(t, map[string]map[string]string{"ore-good": oreRepo("status")})
+	tmp := t.TempDir()
+	localOre := filepath.Join(tmp, "local-ore")
+	writeOreFiles(t, localOre, "other")
+
+	moldDir := filepath.Join(tmp, "mold")
+	if err := os.MkdirAll(moldDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(moldDir)
+	t.Setenv("HOME", t.TempDir())
+
+	manifest := &mold.Mold{Name: "remote-mold", Version: "1.0.0", Dependencies: []mold.Dependency{
+		{Ore: "localhost.test/ailloy-test/ore-good", Version: "^1.0.0"},
+		{Ore: localOre, Version: "1.0.0"},
+	}}
+	err := installDeclaredDeps(manifest, "g/remote-mold", false, false, false, false, nil)
+	if err == nil || !strings.Contains(err.Error(), localOre) || !strings.Contains(err.Error(), "is a local path") {
+		t.Fatalf("err = %v, want the local path %s refused", err, localOre)
+	}
+	assertNoDepInstall(t, moldDir)
+}
+
 // TestInstallDeclaredDeps_FrozenErrorsOnMissing verifies the --frozen gate:
 // a declared dep that isn't installed triggers a clear error referencing the
 // dep, instead of being silently fetched.
@@ -361,6 +393,50 @@ func TestInstallDeclaredDeps_FrozenErrorsOnMissing(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(moldDir, ".ailloy", "ores", "status")); statErr == nil {
 		t.Error("frozen install should not have created the install dir")
+	}
+}
+
+// Given an installed.yaml that records ore status for one mold, and a
+// second mold that declares that ore and then an ore that is not installed
+// When the second mold's deps are installed with --frozen
+// Then --frozen refuses the missing ore and nothing is written:
+// installed.yaml is unchanged, so status does not gain the second mold as a
+// dependent, and the missing ore is not installed
+func TestInstallDeclaredDeps_FrozenRefusalWritesNothing(t *testing.T) {
+	tmp := t.TempDir()
+	recordedOre, missingOre := filepath.Join(tmp, "recorded-ore"), filepath.Join(tmp, "missing-ore")
+	writeOreFiles(t, recordedOre, "status")
+	writeOreFiles(t, missingOre, "other")
+
+	moldDir := filepath.Join(tmp, "mold")
+	if err := os.MkdirAll(moldDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(moldDir)
+
+	first := &mold.Mold{Name: "first", Version: "1.0.0", Dependencies: []mold.Dependency{{Ore: recordedOre, Version: "1.0.0"}}}
+	if err := installDeclaredDeps(first, "g/first", false, true, false, false, nil); err != nil {
+		t.Fatalf("seed install: %v", err)
+	}
+	manifestPath := filepath.Join(moldDir, ".ailloy", "installed.yaml")
+	before, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second := &mold.Mold{Name: "second", Version: "1.0.0", Dependencies: []mold.Dependency{
+		{Ore: recordedOre, Version: "1.0.0"},
+		{Ore: missingOre, Version: "1.0.0"},
+	}}
+	err = installDeclaredDeps(second, "g/second", false, true, true, false, nil)
+	if err == nil || !strings.Contains(err.Error(), missingOre) || !strings.Contains(err.Error(), "--frozen blocks auto-install") {
+		t.Fatalf("err = %v, want --frozen to refuse %s", err, missingOre)
+	}
+	if after, _ := os.ReadFile(manifestPath); string(after) != string(before) {
+		t.Errorf("installed.yaml changed although --frozen refused a dep:\n%s", after)
+	}
+	if _, err := os.Lstat(filepath.Join(moldDir, ".ailloy", "ores", "other")); !os.IsNotExist(err) {
+		t.Errorf("--frozen installed the missing ore (lstat err %v)", err)
 	}
 }
 

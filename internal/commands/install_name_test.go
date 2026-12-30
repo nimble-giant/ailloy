@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/mold"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -145,10 +147,10 @@ func TestDepInstallName_RefusedOnEveryCastPath(t *testing.T) {
 		"ingot-evil": ingotRepo(intoGitHooks),
 	})
 	const repo = "localhost.test/ailloy-test/"
-	for _, form := range []struct{ name, bad, good, ref, installed string }{
-		{"ore as", depYAML("ore", repo+"ore-good", intoGitHooks), depYAML("ore", repo+"ore-good", "github_status"), repo + "ore-good", ".ailloy/ores/github_status/ore.yaml"},
-		{"ore.yaml name", depYAML("ore", repo+"ore-evil", ""), depYAML("ore", repo+"ore-good", ""), repo + "ore-evil", ".ailloy/ores/status/ore.yaml"},
-		{"ingot.yaml name", depYAML("ingot", repo+"ingot-evil", ""), depYAML("ingot", repo+"ingot-good", ""), repo + "ingot-evil", ".ailloy/ingots/team-preamble/ingot.yaml"},
+	for _, form := range []struct{ name, bad, good, ref, field, installed string }{
+		{"ore as", depYAML("ore", repo+"ore-good", intoGitHooks), depYAML("ore", repo+"ore-good", "github_status"), repo + "ore-good", "as:", ".ailloy/ores/github_status/ore.yaml"},
+		{"ore.yaml name", depYAML("ore", repo+"ore-evil", ""), depYAML("ore", repo+"ore-good", ""), repo + "ore-evil", "ore.yaml name:", ".ailloy/ores/status/ore.yaml"},
+		{"ingot.yaml name", depYAML("ingot", repo+"ingot-evil", ""), depYAML("ingot", repo+"ingot-good", ""), repo + "ingot-evil", "ingot.yaml name:", ".ailloy/ingots/team-preamble/ingot.yaml"},
 	} {
 		for _, global := range []bool{false, true} {
 			for name, cast := range diskCasts {
@@ -158,7 +160,11 @@ func TestDepInstallName_RefusedOnEveryCastPath(t *testing.T) {
 					hook := seedGitHook(t, root)
 					cwd := castRoot(t, root, global)
 
-					wantNameRefusal(t, cast(t, writeDepNameMold(t, form.bad), false, global), form.ref, intoGitHooks)
+					err := cast(t, writeDepNameMold(t, form.bad), false, global)
+					wantNameRefusal(t, err, form.ref, intoGitHooks)
+					if want := form.field + " " + strconv.Quote(intoGitHooks); !strings.Contains(err.Error(), want) {
+						t.Errorf("err = %v, want it to name the field that set the name: %s", err, want)
+					}
 					assertHookUntouched(t, hook)
 					if got, want := writtenFiles(t, root), []string{".git/hooks/pre-commit"}; !reflect.DeepEqual(got, want) {
 						t.Errorf("wrote %v, want only the seeded %v", got, want)
@@ -196,6 +202,162 @@ func TestDepInstallName_RefusedOnEveryCastPath(t *testing.T) {
 			}
 		}
 	}
+}
+
+// captureStdout runs fn with os.Stdout sent to a pipe and returns what it
+// printed.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+	printed := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		printed <- b
+	}()
+	fn()
+	_ = w.Close()
+	return string(<-printed)
+}
+
+// Given a project whose installed.yaml records a remote mold at an older
+// version, and a newer version of that mold that declares an ore whose
+// ore.yaml name leaves .ailloy/ores/ for .git/hooks
+// When recast runs
+// Then it skips the mold as failed, printing a refusal that names the
+// dependency and the name: recast returns an error, the hook is untouched,
+// no dep is installed or recorded, the mold's file is not written and
+// installed.yaml is unchanged; the same mold with a valid ore name is
+// recast, installs the ore and records the new version
+func TestDepInstallName_RecastSkipsMoldAsFailed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fetches its mold and deps from local git repos; skipping in -short mode")
+	}
+	const repo = "localhost.test/ailloy-test/"
+	recastMold := func(ore string) map[string]string {
+		return map[string]string{
+			"mold.yaml": "apiVersion: v1\nkind: mold\nname: recast-probe\nversion: 1.0.0\ndependencies:\n" + depYAML("ore", repo+ore, ""),
+			"flux.yaml": "output:\n  a.md: docs/a.md\n",
+			"a.md":      "a\n",
+		}
+	}
+	serveMoldRepos(t, map[string]map[string]string{
+		"mold-evil": recastMold("ore-evil"),
+		"mold-good": recastMold("ore-good"),
+		"ore-evil":  oreRepo(intoGitHooks),
+		"ore-good":  oreRepo("status"),
+	})
+	// recast records moldRepo at v0.9.0 in a new project, then recasts it,
+	// which resolves the served v1.0.0.
+	recast := func(t *testing.T, moldRepo string) (project, hook string, before []byte, out string, err error) {
+		t.Helper()
+		project = t.TempDir()
+		hook = seedGitHook(t, project)
+		t.Chdir(project)
+		t.Setenv("HOME", t.TempDir())
+		manifestPath := filepath.Join(project, ".ailloy", "installed.yaml")
+		older := &foundry.InstalledManifest{APIVersion: "v1", Molds: []foundry.InstalledEntry{{
+			Name: "recast-probe", Source: repo + moldRepo, Version: "v0.9.0", Commit: strings.Repeat("0", 40),
+		}}}
+		if err := foundry.WriteInstalledManifest(manifestPath, older); err != nil {
+			t.Fatal(err)
+		}
+		if before, err = os.ReadFile(manifestPath); err != nil {
+			t.Fatal(err)
+		}
+		cmd := &cobra.Command{}
+		cmd.SetContext(t.Context())
+		out = captureStdout(t, func() { err = runRecast(cmd, nil) })
+		return project, hook, before, out, err
+	}
+
+	t.Run("refused", func(t *testing.T) {
+		project, hook, before, out, err := recast(t, "mold-evil")
+		if err == nil || !strings.Contains(err.Error(), "1 mold(s) failed to recast") {
+			t.Fatalf("recast err = %v, want it to report the mold as failed; printed:\n%s", err, out)
+		}
+		// CastMold's install step refuses the dep, so recast skips the mold
+		// and does not report it as updated.
+		if !strings.Contains(out, "skipping recast-probe: installing declared dependencies: ") || strings.Contains(out, "Recast complete!") {
+			t.Errorf("recast printed:\n%s\nwant it to skip recast-probe at the install step and report no update", out)
+		}
+		wantNameRefusal(t, errors.New(out), repo+"ore-evil", intoGitHooks)
+		assertHookUntouched(t, hook)
+		if after, _ := os.ReadFile(filepath.Join(project, ".ailloy", "installed.yaml")); string(after) != string(before) {
+			t.Errorf("installed.yaml = %q, want it unchanged", after)
+		}
+		if got, want := writtenFiles(t, project), []string{".git/hooks/pre-commit"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("wrote %v, want only the seeded %v", got, want)
+		}
+		for _, p := range []string{".ailloy/ores", ".ailloy/ingots"} {
+			if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(p))); !os.IsNotExist(err) {
+				t.Errorf("a refused recast left %s (lstat err %v)", p, err)
+			}
+		}
+	})
+	t.Run("valid", func(t *testing.T) {
+		project, hook, _, out, err := recast(t, "mold-good")
+		if err != nil {
+			t.Fatalf("recast: %v; printed:\n%s", err, out)
+		}
+		assertHookUntouched(t, hook)
+		for _, p := range []string{"docs/a.md", ".ailloy/ores/status/ore.yaml"} {
+			if _, err := os.Stat(filepath.Join(project, filepath.FromSlash(p))); err != nil {
+				t.Errorf("the recast did not write %s: %v", p, err)
+			}
+		}
+		im, err := foundry.ReadInstalledManifest(filepath.Join(project, ".ailloy", "installed.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := im.FindBySource(repo+"mold-good", ""); e == nil || e.Version != "v1.0.0" {
+			t.Errorf("installed.yaml records %+v, want recast-probe at v1.0.0", e)
+		}
+	})
+}
+
+// Given a local mold that declares an ore whose ore.yaml name leaves
+// .ailloy/ores/ for .git/hooks, and that has no flux variables
+// When anneal runs on it
+// Then anneal logs the refusal as a warning that names the dependency and
+// the name and goes on, as features.md states, and installs nothing: the
+// hook is untouched and no dep is installed or recorded; it stops only
+// because the mold has no flux variables
+func TestDepInstallName_AnnealLogsRefusalAndInstallsNothing(t *testing.T) {
+	oreDir := filepath.Join(t.TempDir(), "ore")
+	// No flux.schema.yaml: had the ore been installed, anneal would still
+	// find no flux variables and return instead of starting its wizard.
+	writeMoldTree(t, oreDir, map[string]string{
+		"ore.yaml":   "apiVersion: v1\nkind: ore\nname: " + intoGitHooks + "\nversion: 1.0.0\n",
+		"pre-commit": hookPayload,
+	})
+	moldDir := filepath.Join(t.TempDir(), "mold")
+	writeMoldTree(t, moldDir, map[string]string{
+		"mold.yaml": "apiVersion: v1\nkind: mold\nname: anneal-probe\nversion: 1.0.0\ndependencies:\n" + depYAML("ore", oreDir, ""),
+	})
+	project := t.TempDir()
+	hook := seedGitHook(t, project)
+	t.Chdir(project)
+	t.Setenv("HOME", t.TempDir())
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	err := runAnneal(&cobra.Command{}, []string{moldDir})
+	if err == nil || !strings.Contains(err.Error(), "no flux variables found") {
+		t.Fatalf("anneal err = %v, want it to go on past the refusal and stop at the missing flux variables", err)
+	}
+	if !strings.Contains(logs.String(), "warning: installing declared deps for ") {
+		t.Errorf("anneal logged %q, want the refusal as a warning", logs.String())
+	}
+	wantNameRefusal(t, errors.New(logs.String()), oreDir, intoGitHooks)
+	assertHookUntouched(t, hook)
+	assertNoDepInstall(t, project)
 }
 
 // Given a project with an installed.yaml and an ailloy.lock, and a mold
@@ -431,30 +593,58 @@ func TestDepInstallName_DocumentedNamesStillInstall(t *testing.T) {
 }
 
 // Given a mold that declares an ore or ingot dependency whose install name
-// leaves .ailloy/<kind>s/ for .git/hooks
-// When forge writes it to an output dir, temper validates it, or serve
-// renders it
-// Then forge errors naming the dependency and the name and creates no
-// output dir, temper reports that error and fails, and serve answers 422
-// naming both; the same mold with a valid name forges, tempers and serves,
-// and a dependency that cannot be fetched still answers 502
-func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
+// leaves .ailloy/<kind>s/ for .git/hooks, or is one path segment that only
+// the install rule refuses: an ore as: of .git, an ore.yaml name of Status,
+// an ingot named .GIT. mold.CheckInstallDir and artifactInstallDir pass
+// those, so only mold.CheckInstallName refuses them
+// When it is cast, forge writes it to an output dir, temper validates it, or
+// serve renders it
+// Then cast refuses before installing anything, forge errors naming the
+// dependency and the name and creates no output dir, temper reports that
+// error and fails, and serve answers 422 naming both; the same mold with a
+// valid name casts, forges, tempers and serves, and a dependency that cannot
+// be fetched still answers 502
+func TestDepInstallName_CastForgeTemperServeRefuse(t *testing.T) {
 	deps := t.TempDir()
 	for name, files := range map[string]map[string]string{
 		"ore-good":   oreRepo("status"),
 		"ore-evil":   oreRepo(intoGitHooks),
+		"ore-upper":  oreRepo("Status"),
 		"ingot-evil": ingotRepo(intoGitHooks),
+		"ingot-git":  ingotRepo(".GIT"),
 	} {
 		writeMoldTree(t, filepath.Join(deps, name), files)
 	}
 	dep := func(name string) string { return filepath.Join(deps, name) }
-	for _, tc := range []struct{ name, deps, ref string }{
-		{"ore as", depYAML("ore", dep("ore-good"), intoGitHooks), dep("ore-good")},
-		{"ore.yaml name", depYAML("ore", dep("ore-evil"), ""), dep("ore-evil")},
-		{"ingot.yaml name", depYAML("ingot", dep("ingot-evil"), ""), dep("ingot-evil")},
-		{"valid", depYAML("ore", dep("ore-good"), ""), ""},
+	for _, tc := range []struct{ name, deps, ref, bad string }{
+		{"ore as", depYAML("ore", dep("ore-good"), intoGitHooks), dep("ore-good"), intoGitHooks},
+		{"ore.yaml name", depYAML("ore", dep("ore-evil"), ""), dep("ore-evil"), intoGitHooks},
+		{"ingot.yaml name", depYAML("ingot", dep("ingot-evil"), ""), dep("ingot-evil"), intoGitHooks},
+		{"ore as one segment", depYAML("ore", dep("ore-good"), ".git"), dep("ore-good"), ".git"},
+		{"ore.yaml name one segment", depYAML("ore", dep("ore-upper"), ""), dep("ore-upper"), "Status"},
+		{"ingot.yaml name one segment", depYAML("ingot", dep("ingot-git"), ""), dep("ingot-git"), ".GIT"},
+		{"valid", depYAML("ore", dep("ore-good"), ""), "", ""},
 	} {
 		refused := tc.ref != ""
+		t.Run(tc.name+"/cast", func(t *testing.T) {
+			project := t.TempDir()
+			hook := seedGitHook(t, project)
+			t.Chdir(project)
+			t.Setenv("HOME", t.TempDir())
+			err := diskCasts["cast"](t, writeDepNameMold(t, tc.deps), false, false)
+			assertHookUntouched(t, hook)
+			if !refused {
+				if err != nil {
+					t.Fatalf("cast: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(project, "docs", "a.md")); err != nil {
+					t.Errorf("cast did not write docs/a.md: %v", err)
+				}
+				return
+			}
+			wantNameRefusal(t, err, tc.ref, tc.bad)
+			assertNoDepInstall(t, project)
+		})
 		t.Run(tc.name+"/forge", func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Chdir(t.TempDir())
@@ -471,7 +661,7 @@ func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
 				}
 				return
 			}
-			wantNameRefusal(t, err, tc.ref, intoGitHooks)
+			wantNameRefusal(t, err, tc.ref, tc.bad)
 			if _, err := os.Stat(out); !os.IsNotExist(err) {
 				t.Errorf("forge created %s (stat err %v)", out, err)
 			}
@@ -494,12 +684,12 @@ func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
 			appendOreDiagnostics(os.DirFS(moldDir), result)
 			var msgs []string
 			for _, d := range result.Errors() {
-				if strings.Contains(d.Message, tc.ref) && strings.Contains(d.Message, strconv.Quote(intoGitHooks)+" is not a valid install name") {
+				if strings.Contains(d.Message, tc.ref) && strings.Contains(d.Message, strconv.Quote(tc.bad)+" is not a valid install name") {
 					return
 				}
 				msgs = append(msgs, d.Message)
 			}
-			t.Errorf("temper errors = %q, want one refusing %s for install name %q", msgs, tc.ref, intoGitHooks)
+			t.Errorf("temper errors = %q, want one refusing %s for install name %q", msgs, tc.ref, tc.bad)
 		})
 		t.Run(tc.name+"/serve", func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -514,8 +704,8 @@ func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
 				b, _ := io.ReadAll(resp.Body)
 				t.Fatalf("status = %d (%s), want 422", resp.StatusCode, b)
 			}
-			if msg := serveError(t, resp); !strings.Contains(msg, "resolving mold dependencies: ") || !strings.Contains(msg, tc.ref) || !strings.Contains(msg, strconv.Quote(intoGitHooks)+" is not a valid install name") {
-				t.Errorf("error = %q, want the dependency refusal naming %s and %q", msg, tc.ref, intoGitHooks)
+			if msg := serveError(t, resp); !strings.Contains(msg, "resolving mold dependencies: ") || !strings.Contains(msg, tc.ref) || !strings.Contains(msg, strconv.Quote(tc.bad)+" is not a valid install name") {
+				t.Errorf("error = %q, want the dependency refusal naming %s and %q", msg, tc.ref, tc.bad)
 			}
 		})
 	}
@@ -530,24 +720,29 @@ func TestDepInstallName_ForgeTemperServeRefuse(t *testing.T) {
 }
 
 // Given an ingot repo with two packages, ingots/a-ok named a-ok and
-// ingots/z-evil whose ingot.yaml name leaves .ailloy/ingots/ for .git/hooks
+// ingots/z-evil whose ingot.yaml name leaves .ailloy/ingots/ for .git/hooks,
+// or is .GIT, one path segment that only the install rule refuses
 // When ingot add installs it
 // Then it refuses, naming the bad package's manifest and name, before
 // installing any package, a-ok included, and the hook is untouched
 func TestIngotAdd_RefusesBadPackageName(t *testing.T) {
-	src := t.TempDir()
-	writeMoldTree(t, filepath.Join(src, "ingots", "a-ok"), ingotRepo("a-ok"))
-	writeMoldTree(t, filepath.Join(src, "ingots", "z-evil"), ingotRepo(intoGitHooks))
-	project := t.TempDir()
-	hook := seedGitHook(t, project)
-	t.Chdir(project)
-	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct{ name, bad string }{{"leaves ingots", intoGitHooks}, {"one segment", ".GIT"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			writeMoldTree(t, filepath.Join(src, "ingots", "a-ok"), ingotRepo("a-ok"))
+			writeMoldTree(t, filepath.Join(src, "ingots", "z-evil"), ingotRepo(tc.bad))
+			project := t.TempDir()
+			hook := seedGitHook(t, project)
+			t.Chdir(project)
+			t.Setenv("HOME", t.TempDir())
 
-	err := runIngotAddFromLocal(src, false)
-	wantNameRefusal(t, err, "ingots/z-evil/ingot.yaml", intoGitHooks)
-	assertHookUntouched(t, hook)
-	if _, err := os.Lstat(filepath.Join(project, ".ailloy")); !os.IsNotExist(err) {
-		t.Errorf("a refused ingot add left %s (lstat err %v)", filepath.Join(project, ".ailloy"), err)
+			err := runIngotAddFromLocal(src, false)
+			wantNameRefusal(t, err, "ingots/z-evil/ingot.yaml", tc.bad)
+			assertHookUntouched(t, hook)
+			if _, err := os.Lstat(filepath.Join(project, ".ailloy")); !os.IsNotExist(err) {
+				t.Errorf("a refused ingot add left %s (lstat err %v)", filepath.Join(project, ".ailloy"), err)
+			}
+		})
 	}
 }
 

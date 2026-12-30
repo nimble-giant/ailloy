@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
@@ -13,10 +14,10 @@ import (
 // ore.yaml name has since become one that leaves .ailloy/ores/ for
 // .git/hooks, and a mold that declares that ore
 // When every disk cast path casts it
-// Then the install skips the recorded dep without resolving it again, and
-// the cast still refuses its name when it resolves the deps for rendering:
-// the error names the dep and the name, the hook is untouched and the mold's
-// file is not written
+// Then the install step skips the recorded dep, and the cast still refuses
+// its name when it resolves the deps for rendering: the error comes from
+// that pass and names the dep and the name, the hook is untouched and the
+// mold's file is not written
 func TestDepInstallName_RecordedDepRefusedWhenResolvedForRendering(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fetches its deps from local git repos; skipping in -short mode")
@@ -35,7 +36,11 @@ func TestDepInstallName_RecordedDepRefusedWhenResolvedForRendering(t *testing.T)
 				t.Fatal(err)
 			}
 
-			wantNameRefusal(t, cast(t, writeDepNameMold(t, depYAML("ore", ref, "")), false, false), ref, intoGitHooks)
+			err := cast(t, writeDepNameMold(t, depYAML("ore", ref, "")), false, false)
+			wantNameRefusal(t, err, ref, intoGitHooks)
+			if !strings.Contains(err.Error(), "resolving ore output overlays") {
+				t.Errorf("err = %v, want the refusal from resolving the deps for rendering, not from installing them", err)
+			}
 			assertHookUntouched(t, hook)
 			if _, err := os.Stat(filepath.Join(project, "docs", "a.md")); !os.IsNotExist(err) {
 				t.Errorf("the refused cast wrote docs/a.md (stat err %v)", err)
