@@ -352,6 +352,7 @@ A destination is a path relative to the project root, written with forward slash
 
 - is absolute, or climbs out of the project (`../shared/x.md`);
 - contains a backslash or a colon;
+- has a segment made only of dots and spaces, such as `...` or `.. `, which Windows can read as `.` or `..`;
 - spells `.github` (or `workflows` inside it) any way other than exactly that, for example `.GITHUB/workflows`, `.github./workflows` or `GITHUB~1/workflows`. A case-insensitive or Windows filesystem reads those as the project's `.github/`.
 - has a segment, anywhere in the path, that a filesystem opens as `.git`:
   - `.git` itself, or a spelling such as `.GIT`, `.git.` or `GIT~1`;

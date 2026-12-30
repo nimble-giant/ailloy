@@ -20,7 +20,7 @@ func CheckInstallDir(name string) error {
 		return fmt.Errorf("%q is %w: it is empty", name, ErrInstallName)
 	case strings.ContainsAny(name, `/\:`):
 		return fmt.Errorf(`%q is %w: it must be one path segment, without "/", "\" or ":"`, name, ErrInstallName)
-	case strings.TrimRight(name, ". ") == "":
+	case onlyDotsAndSpaces(name):
 		return fmt.Errorf("%q is %w: a name made only of dots and spaces can name the directory itself or the one above", name, ErrInstallName)
 	}
 	return nil

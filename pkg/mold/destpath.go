@@ -26,7 +26,9 @@ const maxLinkHops = 40
 // that is absolute or leaves the project, holds a backslash or a colon
 // (Windows separators, drives and streams), or spells .github, or workflows
 // under it, the way only a case-insensitive or Windows filesystem reads it.
-// It also refuses a dest with any segment that a filesystem opens as .git,
+// It also refuses a dest with any segment made only of dots and spaces, which
+// Windows reads as the directory itself or the one above, as CheckInstallDir
+// does for install names, and any segment that a filesystem opens as .git,
 // where git runs hooks and reads its config.
 func CanonicalDest(dest string) (string, error) {
 	if dest == "" {
@@ -46,6 +48,9 @@ func CanonicalDest(dest string) (string, error) {
 		return "", fmt.Errorf("dest %q escapes the project", dest)
 	}
 	for seg := range strings.SplitSeq(clean, "/") {
+		if onlyDotsAndSpaces(seg) {
+			return "", fmt.Errorf("dest %q: %q is made only of dots and spaces, which can name the directory itself or the one above", dest, seg)
+		}
 		if namesGit(seg) {
 			return "", fmt.Errorf("dest %q: %q opens .git, where git keeps its hooks and config; output never goes there", dest, seg)
 		}
@@ -69,6 +74,11 @@ func namesGitHub(seg string) bool { return namesDir(seg, githubDir, "github~") }
 func namesWorkflows(seg string) bool { return namesDir(seg, workflowsDir, "workfl~") }
 
 func namesGit(seg string) bool { return namesDir(seg, gitDir, "git~") }
+
+// onlyDotsAndSpaces reports whether seg is made only of dots and spaces.
+// Windows trims trailing dots and spaces from a name, so such a segment can
+// open "." or "..".
+func onlyDotsAndSpaces(seg string) bool { return strings.TrimRight(seg, ". ") == "" }
 
 // namesDir reports whether a path segment opens the directory name on some
 // filesystem: APFS and NTFS ignore case; Windows drops trailing dots and

@@ -47,6 +47,7 @@ func TestCanonicalDest(t *testing.T) {
 
 	const githubAlias = `is how some filesystems spell ".github"`
 	const workflowsAlias = `is how some filesystems spell "workflows"`
+	const dotsAndSpaces = "is made only of dots and spaces"
 	for _, tc := range []struct{ in, wantErr string }{
 		{"", "empty"},
 		{".", "not a file path"},
@@ -55,6 +56,13 @@ func TestCanonicalDest(t *testing.T) {
 		{"../x.yml", "escapes the project"},
 		{"a/../../x.yml", "escapes the project"},
 		{"/abs/x.yml", "is absolute"},
+		{".. /x.md", dotsAndSpaces},
+		{"a/.. /x.md", dotsAndSpaces},
+		{"... /x.md", dotsAndSpaces},
+		{". /x.md", dotsAndSpaces},
+		{" /x.md", dotsAndSpaces},
+		{"docs/.../x.md", dotsAndSpaces},
+		{"docs/.. ", dotsAndSpaces},
 		{`.github\workflows\x.yml`, "backslashes and colons are not allowed"},
 		{`docs\x.md`, "backslashes and colons are not allowed"},
 		{"C:x.yml", "backslashes and colons are not allowed"},
