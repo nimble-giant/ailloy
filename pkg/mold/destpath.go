@@ -52,7 +52,7 @@ func CanonicalDest(dest string) (string, error) {
 			return "", fmt.Errorf("dest %q: %q is made only of dots and spaces, which can name the directory itself or the one above", dest, seg)
 		}
 		if namesGit(seg) {
-			return "", fmt.Errorf("dest %q: %q opens .git, where git keeps its hooks and config; output never goes there", dest, seg)
+			return "", fmt.Errorf("dest %q: %q opens .git, where git keeps its hooks and config; a destination may not name it", dest, seg)
 		}
 	}
 	segs := strings.SplitN(clean, "/", 3)
