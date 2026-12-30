@@ -348,7 +348,7 @@ The `ingots/` directory and hidden directories (starting with `.`) are always ex
 
 ### Destination paths
 
-A destination is a path relative to the project root, written with forward slashes. Ailloy cleans it before use, so `./AGENTS.md` and `docs/../AGENTS.md` both install, and are recorded, as `AGENTS.md`. Resolution stops with an error, in `cast`, `forge`, `temper`, `smelt` and `serve`, for a destination that:
+A destination is a path relative to the project root, written with forward slashes. Ailloy cleans it before use, so `./AGENTS.md` and `docs/../AGENTS.md` both install, and are recorded, as `AGENTS.md`. Resolution stops with an error, in `cast`, `forge`, `temper` and `serve`, for a destination that:
 
 - is absolute, or climbs out of the project (`../shared/x.md`);
 - contains a backslash or a colon;
@@ -358,9 +358,9 @@ A destination is a path relative to the project root, written with forward slash
   - `.git` itself, or a spelling such as `.GIT`, `.git.` or `GIT~1`;
   - for example `.git/hooks/pre-commit` or `vendor/lib/.git/config`.
 
-  Git runs hooks and reads its config from there, so no destination may point into it, whatever flags you pass. `.gitignore`, `.gitattributes` and `.gitmodules` are fine.
+  Git runs hooks and reads its config from there, so a destination that names `.git` is refused, whatever flags you pass. `.gitignore`, `.gitattributes` and `.gitmodules` are fine.
 
-Workflows still install only with `ailloy cast --with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project, and stops when it cannot check where a file would land.
+A cast installs workflows only with `--with-workflows`. Without the flag, cast also refuses to write a file that would land in `.github/workflows/` through a symlink in your project, and stops when it cannot check where a file would land.
 
 ## Validation
 
