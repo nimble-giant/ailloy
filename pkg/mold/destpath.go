@@ -228,7 +228,7 @@ func landing(dir string, names []string) (string, error) {
 	return dir, nil
 }
 
-func isSeparator(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
+func isSeparator(r rune) bool { return r >= 0 && r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
 
 // inWorkflows reports whether dir, a real path, is the .github/workflows of
 // r's root or inside it. Matching by file identity catches every path this
