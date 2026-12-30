@@ -109,7 +109,9 @@ func castModeName(workflows, global bool) string {
 }
 
 // castRoot makes root the directory a disk cast writes under: the working
-// directory, or $HOME with global. The other one is an empty temp dir.
+// directory, or $HOME with global. The other one is an empty temp dir. The
+// XDG base dirs and gh's config dir get temp dirs of their own, so state a
+// tool the cast runs keeps under $HOME (gh's device-id) stays out of root.
 func castRoot(t *testing.T, root string, global bool) (cwd string) {
 	t.Helper()
 	cwd, home := root, t.TempDir()
@@ -118,6 +120,9 @@ func castRoot(t *testing.T, root string, global bool) (cwd string) {
 	}
 	t.Chdir(cwd)
 	t.Setenv("HOME", home)
+	for _, env := range []string{"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "GH_CONFIG_DIR"} {
+		t.Setenv(env, t.TempDir())
+	}
 	return cwd
 }
 
