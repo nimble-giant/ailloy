@@ -150,22 +150,14 @@ func runOreAdd(_ *cobra.Command, args []string) error {
 	if oreAddAlias != "" {
 		installName = oreAddAlias
 	}
-	if !isSnakeCase(installName) {
-		return fmt.Errorf("ore install name must be snake_case (lowercase + underscore), got %q", installName)
+	if err := mold.CheckInstallName("ore", installName); err != nil {
+		return err
 	}
 
-	// Determine destination root: project or global.
-	var destRoot string
-	if oreAddGlobal {
-		home, herr := os.UserHomeDir()
-		if herr != nil {
-			return fmt.Errorf("determining home directory: %w", herr)
-		}
-		destRoot = filepath.Join(home, ".ailloy", "ores")
-	} else {
-		destRoot = filepath.Join(".ailloy", "ores")
+	destDir, err := artifactInstallDir("ore", installName, oreAddGlobal)
+	if err != nil {
+		return fmt.Errorf("determining install dir for ore %s: %w", installName, err)
 	}
-	destDir := filepath.Join(destRoot, installName)
 	if err := os.MkdirAll(destDir, 0750); err != nil {
 		return fmt.Errorf("creating ore directory: %w", err)
 	}
@@ -306,14 +298,13 @@ func runOreRemove(_ *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("cannot remove ore %q: still required by mold(s) %v; use --force to override or 'ailloy uninstall' on the mold", name, molds)
 	}
+	if err := checkRecordedInstallDir("ore", entry.Source, name); err != nil {
+		return err
+	}
 
-	dir := filepath.Join(".ailloy", "ores", name)
-	if oreRemoveGlobal {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("determining home directory: %w", err)
-		}
-		dir = filepath.Join(home, ".ailloy", "ores", name)
+	dir, err := artifactInstallDir("ore", name, oreRemoveGlobal)
+	if err != nil {
+		return fmt.Errorf("determining install dir for ore %s: %w", name, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("removing %s: %w", dir, err)

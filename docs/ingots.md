@@ -111,7 +111,7 @@ files:
 |-------|----------|-------------|
 | `apiVersion` | Yes | Always `v1` |
 | `kind` | Yes | Always `ingot` |
-| `name` | Yes | Unique identifier |
+| `name` | Yes | Unique identifier, and the directory the ingot installs in under `.ailloy/ingots/`, so it must be one path segment (see [Declaring Dependencies](#declaring-dependencies)) |
 | `version` | Yes | Semver version (e.g., `1.0.0`) |
 | `description` | No | Human-readable description |
 | `files` | No | List of content files to concatenate |
@@ -203,6 +203,8 @@ dependencies:
   - ingot: github.com/my-org/my-ingot
     version: "^1.0.0"
 ```
+
+Each ingot installs in `.ailloy/ingots/<name>/`, named by its `ingot.yaml` `name:`. The name must be one path segment: no `/`, `\` or `:`, not `.`, `..` or another name made only of dots and spaces, and not `.git` in any spelling a filesystem opens as that directory, such as `.GIT` or `GIT~1`. `ailloy cast`, `forge`, `temper` and `serve` refuse a mold whose ingot dependency has a package with any other name, and `ailloy ingot add` refuses such an ingot. Cast checks every dependency it installs before it installs any of them, and `ingot add` checks every package before it installs any.
 
 ## Validating Ingots
 

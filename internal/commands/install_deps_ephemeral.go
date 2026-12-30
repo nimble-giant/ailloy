@@ -89,10 +89,22 @@ func ResolveDepsEphemeral(manifest *mold.Mold, allowLocalDeps bool) (*EphemeralO
 
 // ResolveDepsEphemeralContext is ResolveDepsEphemeral with a context: it
 // stops between dependencies and cancels in-flight fetches once ctx is done.
+//
+// It refuses an ore or ingot whose install name cast would refuse
+// (mold.CheckInstallName), so forge, temper and serve refuse the molds cast
+// does; an ore's as: is checked before anything is fetched.
 func ResolveDepsEphemeralContext(ctx context.Context, manifest *mold.Mold, allowLocalDeps bool) (*EphemeralOreResolver, error) {
 	r := &EphemeralOreResolver{defaults: map[string]any{}}
 	if manifest == nil || len(manifest.Dependencies) == 0 {
 		return r, nil
+	}
+
+	for _, d := range manifest.Dependencies {
+		if kind, kerr := d.Kind(); kerr == nil && kind == "ore" && d.As != "" {
+			if err := checkDepName(kind, d.Source(), "as:", d.As); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	for _, d := range manifest.Dependencies {
@@ -128,6 +140,9 @@ func ResolveDepsEphemeralContext(ctx context.Context, manifest *mold.Mold, allow
 				return nil, fmt.Errorf("invalid ingot manifest at %s: no ingot.yaml found", ref)
 			}
 			for _, pkg := range pkgs {
+				if err := checkDepName(kind, ref, ingotNameField(pkg), pkg.Name); err != nil {
+					return nil, err
+				}
 				pkgFS := fsys
 				if pkg.Root != "." {
 					if pkgFS, err = fs.Sub(fsys, pkg.Root); err != nil {
@@ -156,6 +171,10 @@ func ResolveDepsEphemeralContext(ctx context.Context, manifest *mold.Mold, allow
 		}
 		if ore.Kind != "ore" {
 			return nil, fmt.Errorf("manifest at %s has kind=%q, expected 'ore'", ref, ore.Kind)
+		}
+		installName, field := oreInstallName(d, ore)
+		if err := checkDepName(kind, ref, field, installName); err != nil {
+			return nil, err
 		}
 
 		// Namespace precedence: mold.yaml `as:` (consumer override) wins;

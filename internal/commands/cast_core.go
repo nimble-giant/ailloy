@@ -152,15 +152,9 @@ func CastMold(_ context.Context, ref string, opts CastOptions) (CastResult, erro
 		return res, fmt.Errorf("resolving output files: %w", err)
 	}
 
-	var filesToCast []mold.ResolvedFile
-	for _, rf := range resolved {
-		if !opts.WithWorkflows && rf.WorkflowGated() {
-			continue
-		}
-		if destPrefix != "" {
-			rf.DestPath = filepath.Join(destPrefix, rf.DestPath)
-		}
-		filesToCast = append(filesToCast, rf)
+	filesToCast, err := castableFiles(resolved, opts.WithWorkflows, destPrefix)
+	if err != nil {
+		return res, err
 	}
 
 	dirSet := map[string]struct{}{}

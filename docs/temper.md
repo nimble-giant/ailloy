@@ -51,7 +51,8 @@ For molds (`mold.yaml` present), temper checks:
 | Discovery command | Error | `discover.command` is required when `discover` is present |
 | Discovery prompt | Error | `discover.prompt` must be `"select"` or `"input"` if set |
 | Dependency format | Error | `dependencies[].ingot` and `dependencies[].version` must be present |
-| Output sources | Error | All directories in the `output:` mapping must exist in the mold |
+| Dependency install names | Error | Each ore and ingot dependency is resolved, without being installed, and must have an install name cast accepts: see [Namespace Precedence](ore.md#namespace-precedence) for ores and [Declaring Dependencies](ingots.md#declaring-dependencies) for ingots |
+| Output sources and destinations | Error | Every source in the `output:` mapping must exist in the mold, and every resolved destination must pass [Destination paths](flux.md#destination-paths), whether or not the mold has an `output:` mapping |
 | Template syntax | Error | All `.md` files must have valid Go template syntax |
 | Schema consistency | Warning | Warns if flux vars are defined in both `mold.yaml` and `flux.schema.yaml` |
 
@@ -82,8 +83,8 @@ When run on an ore directory (one containing `ore.yaml`), `ailloy temper` valida
 
 When run on a mold directory, temper additionally:
 
-- Validates each `dependencies[]` entry has exactly one of `ingot:` or `ore:` set (and `as:` is snake_case if present).
-- Ephemerally resolves declared ore deps (no disk writes) and surfaces conflict errors (overlay-vs-overlay collisions), shadowed-key info (mold-local entries that win over an installed ore), and orphan-default warnings.
+- Validates each `dependencies[]` entry has exactly one of `ingot:` or `ore:` set (for install names, see the *Dependency install names* check above).
+- Ephemerally resolves declared ore and ingot deps (without installing them), fails on an install name cast refuses, and surfaces conflict errors (overlay-vs-overlay collisions), shadowed-key info (mold-local entries that win over an installed ore), and orphan-default warnings.
 
 See [docs/ore.md](ore.md) for the ore packaging story and authoring conventions.
 

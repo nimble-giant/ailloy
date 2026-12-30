@@ -93,13 +93,10 @@ func ValidateMold(m *Mold) error {
 	return nil
 }
 
-// ValidateOutputSources checks that all source directories/files referenced in
-// the output mapping actually exist in the mold filesystem.
+// ValidateOutputSources resolves the output mapping against the mold
+// filesystem, or with no mapping the discovered tree, as cast does. It fails
+// when a source is missing or a destination is refused.
 func ValidateOutputSources(output any, fsys fs.FS) error {
-	if output == nil {
-		return nil // no output mapping, identity mode — discovery handles existence
-	}
-
 	resolved, err := ResolveFiles(output, fsys)
 	if err != nil {
 		return fmt.Errorf("resolving output mapping: %w", err)

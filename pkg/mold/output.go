@@ -91,6 +91,9 @@ func WithIgnorePatterns(patterns []string) ResolveOption {
 //
 // Use WithIgnorePatterns to exclude specific files or directories from
 // the resolved output. This is typically loaded via LoadIgnorePatterns.
+//
+// Every DestPath is canonical (see CanonicalDest), and a dest that
+// CanonicalDest refuses fails the whole resolution.
 func ResolveFiles(output any, moldFS fs.FS, opts ...ResolveOption) ([]ResolvedFile, error) {
 	cfg := resolveConfig{}
 	for _, opt := range opts {
@@ -126,6 +129,14 @@ func ResolveFiles(output any, moldFS fs.FS, opts ...ResolveOption) ([]ResolvedFi
 
 	if len(cfg.ignorePatterns) > 0 {
 		resolved = filterIgnored(resolved, cfg.ignorePatterns)
+	}
+
+	for i := range resolved {
+		dest, err := CanonicalDest(resolved[i].DestPath)
+		if err != nil {
+			return nil, fmt.Errorf("output for %q: %w", resolved[i].SrcPath, err)
+		}
+		resolved[i].DestPath = dest
 	}
 
 	return resolved, nil

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -43,7 +44,12 @@ import (
 // "warning: writing installed manifest" notice; nil falls back to log.Default().
 //
 // Pre-collision check: ore deps with explicit aliases that resolve to the
-// same install-dir name fail BEFORE any download.
+// same install-dir name fail BEFORE any download, as does an alias that is
+// not a valid ore install name.
+//
+// Every dep is resolved and its install name checked (mold.CheckInstallName)
+// before any is copied, so a refused one leaves nothing installed and the
+// manifest and lock unwritten.
 func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocalDeps, frozen, silent bool, logger *log.Logger) error {
 	if manifest == nil || len(manifest.Dependencies) == 0 {
 		return nil
@@ -52,7 +58,7 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 		logger = log.Default()
 	}
 
-	// Pre-validate kinds and pre-collide explicit aliases.
+	// Pre-validate kinds and aliases, and pre-collide explicit aliases.
 	oreNames := map[string]string{} // installDirName -> dep.Source
 	for _, d := range manifest.Dependencies {
 		kind, kerr := d.Kind()
@@ -63,6 +69,9 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 			continue
 		}
 		if d.As != "" {
+			if err := checkDepName(kind, d.Source(), "as:", d.As); err != nil {
+				return err
+			}
 			if prev, dup := oreNames[d.As]; dup {
 				return fmt.Errorf("ore install-dir collision on alias %q: %s and %s; resolve with distinct 'as:' values", d.As, prev, d.Source())
 			}
@@ -75,6 +84,12 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 	if im == nil {
 		im = &foundry.InstalledManifest{APIVersion: "v1"}
 	}
+
+	type pendingCopy struct {
+		kind, dir, label string
+		fsys             fs.FS
+	}
+	var copies []pendingCopy
 
 	for _, d := range manifest.Dependencies {
 		kind, _ := d.Kind() // already validated above
@@ -101,7 +116,6 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 		if existing := findArtifactBySource(im, kind, sourceID, subpath, d.As); existing != nil {
 			if moldKey != "" && !containsString(existing.Dependents, moldKey) {
 				existing.Dependents = append(existing.Dependents, moldKey)
-				_ = foundry.WriteInstalledManifest(manifestPath, im)
 			}
 			continue
 		}
@@ -136,6 +150,9 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 				return fmt.Errorf("no ingot.yaml found at %s", ref)
 			}
 			for _, pkg := range pkgs {
+				if err := checkDepName(kind, ref, ingotNameField(pkg), pkg.Name); err != nil {
+					return err
+				}
 				pkgSubpath := subpath
 				if pkgSubpath == "" {
 					pkgSubpath = pkg.Subpath
@@ -165,9 +182,7 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 				if derr2 != nil {
 					return fmt.Errorf("determining install dir for ingot %s: %w", pkg.Name, derr2)
 				}
-				if err := copyFromFS(pkgFS, baseDir); err != nil {
-					return fmt.Errorf("copying ingot to %s: %w", baseDir, err)
-				}
+				copies = append(copies, pendingCopy{kind: "ingot", dir: baseDir, label: pkg.Name + " " + version, fsys: pkgFS})
 				entry := foundry.ArtifactEntry{
 					Name:        pkg.Name,
 					Source:      sourceID,
@@ -180,9 +195,6 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 					entry.Dependents = []string{moldKey}
 				}
 				im.UpsertArtifact("ingot", entry)
-				if !silent {
-					fmt.Println(styles.SuccessStyle.Render("  Installed: ") + styles.AccentStyle.Render(pkg.Name+" "+version))
-				}
 			}
 			continue
 		}
@@ -198,10 +210,9 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 		}
 		manifestName = ore.Name
 
-		// Install-dir name resolution (alias if set, else manifest name).
-		installName := manifestName
-		if d.As != "" {
-			installName = d.As
+		installName, field := oreInstallName(d, ore)
+		if err := checkDepName(kind, ref, field, installName); err != nil {
+			return err
 		}
 		// Late collision check for ores: net-new vs already-noted alias / vs another net-new.
 		if kind == "ore" {
@@ -216,9 +227,7 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 		if derr != nil {
 			return fmt.Errorf("determining install dir for %s %s: %w", kind, installName, derr)
 		}
-		if err := copyFromFS(fsys, baseDir); err != nil {
-			return fmt.Errorf("copying %s to %s: %w", kind, baseDir, err)
-		}
+		copies = append(copies, pendingCopy{kind: kind, dir: baseDir, label: manifestName + " " + version, fsys: fsys})
 
 		// Record in manifest.
 		entry := foundry.ArtifactEntry{
@@ -236,9 +245,14 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 			entry.Dependents = []string{moldKey}
 		}
 		im.UpsertArtifact(kind, entry)
+	}
 
+	for _, c := range copies {
+		if err := copyFromFS(c.fsys, c.dir); err != nil {
+			return fmt.Errorf("copying %s to %s: %w", c.kind, c.dir, err)
+		}
 		if !silent {
-			fmt.Println(styles.SuccessStyle.Render("  Installed: ") + styles.AccentStyle.Render(manifestName+" "+version))
+			fmt.Println(styles.SuccessStyle.Render("  Installed: ") + styles.AccentStyle.Render(c.label))
 		}
 	}
 
@@ -259,6 +273,29 @@ func installDeclaredDeps(manifest *mold.Mold, moldKey string, global, allowLocal
 		}
 	}
 
+	return nil
+}
+
+// oreInstallName returns the directory an ore dependency installs in, its
+// as: else its ore.yaml name, and the field that set it.
+func oreInstallName(d mold.Dependency, ore *mold.Ore) (name, field string) {
+	if d.As != "" {
+		return d.As, "as:"
+	}
+	return ore.Name, "ore.yaml name:"
+}
+
+// ingotNameField names the field an ingot package's install name comes from.
+func ingotNameField(pkg mold.IngotPackage) string {
+	return path.Join(pkg.Root, "ingot.yaml") + " name:"
+}
+
+// checkDepName refuses a dependency whose install name ailloy does not accept
+// for its kind, naming the dependency and the field that set the name.
+func checkDepName(kind, ref, field, name string) error {
+	if err := mold.CheckInstallName(kind, name); err != nil {
+		return fmt.Errorf("%s dependency %s: %s %w", kind, ref, field, err)
+	}
 	return nil
 }
 
@@ -447,6 +484,7 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 
 	type prunePlan struct {
 		kind        string
+		source      string
 		installName string
 	}
 	var orphanPlans []prunePlan
@@ -481,7 +519,7 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 				if e.Alias != "" {
 					installName = e.Alias
 				}
-				orphanPlans = append(orphanPlans, prunePlan{kind: kind, installName: installName})
+				orphanPlans = append(orphanPlans, prunePlan{kind: kind, source: e.Source, installName: installName})
 				continue // drop from manifest
 			}
 			kept = append(kept, e)
@@ -491,6 +529,11 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 
 	if !mutated {
 		return nil
+	}
+	for _, p := range orphanPlans {
+		if err := checkRecordedInstallDir(p.kind, p.source, p.installName); err != nil {
+			return err
+		}
 	}
 
 	// Remove orphan install directories. Project scope lives under
@@ -508,6 +551,17 @@ func pruneRemovedDeps(manifestPath, moldKey string, currentDeps []mold.Dependenc
 
 	if err := foundry.WriteInstalledManifest(manifestPath, im); err != nil {
 		return fmt.Errorf("writing pruned manifest: %w", err)
+	}
+	return nil
+}
+
+// checkRecordedInstallDir refuses to remove an ingot or ore installed.yaml
+// records under an install name that is not one path segment, since removing
+// .ailloy/<kind>s/<name> would remove something outside it. Legacy names that
+// are one segment but not valid for a new install pass.
+func checkRecordedInstallDir(kind, source, name string) error {
+	if err := mold.CheckInstallDir(name); err != nil {
+		return fmt.Errorf("installed %s %s: %w; nothing was removed", kind, source, err)
 	}
 	return nil
 }
@@ -534,8 +588,13 @@ func stripDependent(s []string, target string) []string {
 // artifactInstallDir returns the on-disk install directory for an artifact of
 // the given kind and install-name. Project scope returns ".ailloy/<kind>s/<name>";
 // global scope returns "~/.ailloy/<kind>s/<name>". Returns an error if the home
-// directory cannot be resolved while in global mode.
+// directory cannot be resolved while in global mode, or if name is not one
+// path segment (mold.CheckInstallDir): every install or removal of an ingot or
+// ore builds its directory here, so no name can reach outside .ailloy/<kind>s/.
 func artifactInstallDir(kind, name string, global bool) (string, error) {
+	if err := mold.CheckInstallDir(name); err != nil {
+		return "", err
+	}
 	if !global {
 		return filepath.Join(".ailloy", kind+"s", name), nil
 	}
@@ -650,37 +709,21 @@ func cascadeUninstallArtifacts(manifestPath, moldKey string, global bool) error 
 		return nil
 	}
 
-	// Tag every artifact's identity with its kind up-front so we can recover
-	// the kind for orphans (RemoveDependent doesn't return that info).
-	type kindKey struct{ source, subpath, alias string }
-	kindByKey := map[kindKey]string{}
-	for _, e := range im.Ingots {
-		kindByKey[kindKey{e.Source, e.Subpath, e.Alias}] = "ingot"
+	orphans, err := cascadeOrphans(im, moldKey)
+	if err != nil {
+		return err
 	}
-	for _, e := range im.Ores {
-		kindByKey[kindKey{e.Source, e.Subpath, e.Alias}] = "ore"
-	}
-
-	orphans := im.RemoveDependent(moldKey)
 
 	for _, o := range orphans {
-		kind, ok := kindByKey[kindKey{o.Source, o.Subpath, o.Alias}]
-		if !ok {
-			continue
-		}
-		installName := o.Name
-		if o.Alias != "" {
-			installName = o.Alias
-		}
-		baseDir, derr := artifactInstallDir(kind, installName, global)
+		baseDir, derr := artifactInstallDir(o.kind, o.installName, global)
 		if derr != nil {
-			log.Printf("warning: determining install dir for orphaned %s %s: %v", kind, installName, derr)
+			log.Printf("warning: determining install dir for orphaned %s %s: %v", o.kind, o.installName, derr)
 			continue
 		}
 		if err := os.RemoveAll(baseDir); err != nil {
 			log.Printf("warning: removing %s: %v", baseDir, err)
 		}
-		fmt.Println(styles.SuccessStyle.Render("  Cascade-removed: ") + styles.AccentStyle.Render(kind+" "+installName))
+		fmt.Println(styles.SuccessStyle.Render("  Cascade-removed: ") + styles.AccentStyle.Render(o.kind+" "+o.installName))
 	}
 
 	if err := foundry.WriteInstalledManifest(manifestPath, im); err != nil {
@@ -692,21 +735,49 @@ func cascadeUninstallArtifacts(manifestPath, moldKey string, global bool) error 
 	if !global && len(orphans) > 0 {
 		if lock, _ := foundry.ReadLockFile(foundry.LockFileName); lock != nil {
 			for _, o := range orphans {
-				kind, ok := kindByKey[kindKey{o.Source, o.Subpath, o.Alias}]
-				if !ok {
-					continue
-				}
-				installName := o.Name
-				if o.Alias != "" {
-					installName = o.Alias
-				}
-				dropArtifactLockEntry(lock, kind, installName)
+				dropArtifactLockEntry(lock, o.kind, o.installName)
 			}
 			_ = foundry.WriteLockFile(foundry.LockFileName, lock)
 		}
 	}
 
 	return nil
+}
+
+type orphanArtifact struct{ kind, installName string }
+
+// cascadeOrphans removes moldKey from im with RemoveDependent and returns the
+// ingots and ores it leaves without a dependent. It fails if any of them is
+// recorded under an install name that is not one path segment
+// (checkRecordedInstallDir).
+func cascadeOrphans(im *foundry.InstalledManifest, moldKey string) ([]orphanArtifact, error) {
+	// Tag every artifact's identity with its kind up-front so we can recover
+	// the kind for orphans (RemoveDependent doesn't return that info).
+	type kindKey struct{ source, subpath, alias string }
+	kindByKey := map[kindKey]string{}
+	for _, e := range im.Ingots {
+		kindByKey[kindKey{e.Source, e.Subpath, e.Alias}] = "ingot"
+	}
+	for _, e := range im.Ores {
+		kindByKey[kindKey{e.Source, e.Subpath, e.Alias}] = "ore"
+	}
+
+	var orphans []orphanArtifact
+	for _, o := range im.RemoveDependent(moldKey) {
+		kind, ok := kindByKey[kindKey{o.Source, o.Subpath, o.Alias}]
+		if !ok {
+			continue
+		}
+		installName := o.Name
+		if o.Alias != "" {
+			installName = o.Alias
+		}
+		if err := checkRecordedInstallDir(kind, o.Source, installName); err != nil {
+			return nil, err
+		}
+		orphans = append(orphans, orphanArtifact{kind: kind, installName: installName})
+	}
+	return orphans, nil
 }
 
 // dropArtifactLockEntry removes a lock entry for the given (kind, install-name).

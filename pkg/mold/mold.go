@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -160,13 +161,17 @@ type ResolvedFile struct {
 
 // WorkflowGated reports whether f is written only when workflows are
 // requested (cast --with-workflows, serve with_workflows). That covers every
-// .github/ destination except an AgentTarget file, such as Copilot's
-// .github/agents, which is gated only under .github/workflows/.
+// .github/ destination, in each spelling it folds onto .github: any case,
+// trailing dots or spaces, an NTFS stream suffix, the 8.3 short name
+// GITHUB~N, HFS+-ignorable code points, and \ as a separator. An AgentTarget
+// file, such as Copilot's .github/agents, is gated only under
+// .github/workflows/, folded the same way.
 func (f ResolvedFile) WorkflowGated() bool {
-	if !strings.HasPrefix(f.DestPath, ".github/") {
+	segs := strings.SplitN(path.Clean(strings.ReplaceAll(f.DestPath, `\`, "/")), "/", 3)
+	if !namesGitHub(segs[0]) {
 		return false
 	}
-	return !f.AgentTarget || strings.HasPrefix(f.DestPath, ".github/workflows/")
+	return !f.AgentTarget || (len(segs) > 1 && namesWorkflows(segs[1]))
 }
 
 // Mold represents a mold.yaml manifest.

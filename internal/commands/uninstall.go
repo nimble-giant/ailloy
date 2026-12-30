@@ -53,23 +53,32 @@ func runUninstall(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	display := source
+	if subpath != "" {
+		display = source + "//" + subpath
+	}
+	// moldKey mirrors the cast-time key (source@subpath when subpath is set).
+	moldKey := source
+	if subpath != "" {
+		moldKey += "@" + subpath
+	}
+
+	// The cascade below refuses an orphan recorded under an install name
+	// that leaves .ailloy/<kind>s/; check first, so a refusal removes none
+	// of the mold's files either, and a dry run reports it.
+	if im, _ := foundry.ReadInstalledManifest(manifestPath); im != nil {
+		if _, cerr := cascadeOrphans(im, moldKey); cerr != nil {
+			return fmt.Errorf("uninstalling %s: %w", display, cerr)
+		}
+	}
 
 	res, err := foundry.UninstallMold(manifestPath, source, subpath, foundry.UninstallOptions{
 		Force:  uninstallForce,
 		DryRun: uninstallDryRun,
 	})
-	display := source
-	if subpath != "" {
-		display = source + "//" + subpath
-	}
 	// Cascade-prune unshared ingots/ores AND orphaned transitive mold deps
-	// once the parent mold has been removed. moldKey mirrors the cast-time
-	// key (source@subpath when subpath is set).
+	// once the parent mold has been removed.
 	if err == nil && !uninstallDryRun {
-		moldKey := source
-		if subpath != "" {
-			moldKey += "@" + subpath
-		}
 		if cerr := cascadeUninstallArtifacts(manifestPath, moldKey, uninstallGlobal); cerr != nil {
 			fmt.Println(styles.WarningStyle.Render("⚠️  ") + "cascade cleanup: " + cerr.Error())
 		}

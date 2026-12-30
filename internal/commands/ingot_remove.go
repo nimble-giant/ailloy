@@ -3,7 +3,6 @@ package commands
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/nimble-giant/ailloy/pkg/foundry"
 	"github.com/nimble-giant/ailloy/pkg/styles"
@@ -65,14 +64,13 @@ func runIngotRemove(_ *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("cannot remove ingot %q: still required by mold(s) %v; use --force to override or 'ailloy uninstall' on the mold", name, molds)
 	}
+	if err := checkRecordedInstallDir("ingot", entry.Source, name); err != nil {
+		return err
+	}
 
-	baseDir := filepath.Join(".ailloy", "ingots", name)
-	if ingotRemoveGlobal {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("determining home directory: %w", err)
-		}
-		baseDir = filepath.Join(home, ".ailloy", "ingots", name)
+	baseDir, err := artifactInstallDir("ingot", name, ingotRemoveGlobal)
+	if err != nil {
+		return fmt.Errorf("determining install dir for ingot %s: %w", name, err)
 	}
 	if err := os.RemoveAll(baseDir); err != nil {
 		return fmt.Errorf("removing %s: %w", baseDir, err)

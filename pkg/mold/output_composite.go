@@ -170,6 +170,11 @@ func ResolveFilesWithOreSources(output any, moldFS fs.FS, oreSources []OreSource
 
 	// Resolve `from: ore/<ns>/<path>` consumer entries against ore filesystems.
 	for _, fe := range fromEntries {
+		dest, ferr := CanonicalDest(fe.dest)
+		if ferr != nil {
+			return nil, fmt.Errorf("output entry from %q: %w", fe.from, ferr)
+		}
+		fe.dest = dest
 		ns, oreRelPath, ferr := parseOreFromSelector(fe.from)
 		if ferr != nil {
 			return nil, ferr
